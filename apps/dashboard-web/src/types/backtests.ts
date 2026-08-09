@@ -17,6 +17,7 @@ export type BacktestRunConfig = {
   limit_order_fill_ratio: number;
   slippage_bps: number;
   spread_bps?: number;
+  sl2_enabled?: boolean;
   execution_mode?: string;
   macro_bias_mode?: string;
   regime_model_version?: string;
@@ -28,6 +29,10 @@ export type BacktestRunConfig = {
   warmup_required_bars: number;
   preflight_strict: boolean;
   strategy_validation_strict_timeframes: boolean;
+  research_experiment_enabled?: boolean;
+  research_allowed_sides?: Array<"long" | "short">;
+  research_excluded_regime_reasons?: string[];
+  research_min_strategy_score?: number | null;
 };
 
 export type StrategyListResponse = {
@@ -312,6 +317,106 @@ export type BacktestResearchAnalyticsResponse = {
     note: string;
   };
   availability?: Record<string, number | boolean>;
+  semantics?: Record<string, string>;
+  error?: string;
+};
+
+export type BacktestMonteCarloPathSummary = {
+  available: boolean;
+  reason?: string;
+  model?: string;
+  sample_count?: number;
+  simulations?: number;
+  block_days?: number;
+  risk_per_trade_pct?: number;
+  final_return?: { p05: number | null; median: number | null; p95: number | null };
+  max_drawdown?: { p50: number | null; p90: number | null; p95: number | null };
+  probability_of_loss?: number | null;
+  probability_of_ruin?: number | null;
+  capital_survival_probability?: number | null;
+};
+
+export type BacktestRobustnessResponse = {
+  ok: boolean;
+  version?: string;
+  run_id: number;
+  config_fingerprint?: { sha256: string; short: string; keys: number };
+  research_experiment?: {
+    enabled: boolean;
+    allowed_sides: string[];
+    excluded_regime_reasons: string[];
+    minimum_strategy_score: number | null;
+    production_parity_baseline: boolean;
+  };
+  observed?: {
+    starting_capital: number;
+    final_equity: number;
+    return: number | null;
+    annualized_return: number | null;
+    calmar_ratio: number | null;
+    gross_pnl: number | null;
+    net_pnl: number | null;
+    fees: number;
+    positions: number;
+    daily_samples: number;
+    average_position_r: number | null;
+    drawdown: {
+      max_drawdown: number | null;
+      average_drawdown: number | null;
+      max_duration_days: number;
+      current_duration_days: number;
+      recoveries: number;
+    };
+    loss_streak: {
+      max_consecutive_losses: number;
+      ending_consecutive_losses: number;
+      loss_streaks: number;
+      average_loss_streak: number;
+    };
+  };
+  temporal?: {
+    rolling_windows: Array<{
+      window_days: number;
+      samples: number;
+      latest_return: number | null;
+      average_return: number | null;
+      best_return: number | null;
+      worst_return: number | null;
+      positive_window_rate: number | null;
+    }>;
+    monthly_returns: Array<{ month: string; return: number | null; ending_equity: number }>;
+  };
+  component_buckets?: {
+    components: string[];
+    rows: Array<{
+      component: string;
+      bucket: string;
+      positions: number;
+      min_points: number;
+      max_points: number;
+      average_points: number;
+      net_pnl: number;
+      gross_pnl: number;
+      fees: number;
+      win_rate: number;
+      average_pnl: number;
+      average_r: number | null;
+    }>;
+    note: string;
+  };
+  monte_carlo?: {
+    parameters: Record<string, number>;
+    daily_block: BacktestMonteCarloPathSummary;
+    position_r: BacktestMonteCarloPathSummary;
+    semantics: Record<string, string>;
+  };
+  comparison?: {
+    run_id: number;
+    config_fingerprint: { sha256: string; short: string; keys: number };
+    observed: BacktestRobustnessResponse["observed"];
+    delta: Record<string, number | null>;
+    config_differences: Array<{ key: string; primary: unknown; comparison: unknown }>;
+  } | null;
   semantics?: Record<string, string>;
   error?: string;
 };

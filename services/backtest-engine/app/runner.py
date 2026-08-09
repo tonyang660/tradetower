@@ -136,6 +136,68 @@ def _compact_cycle_decision_debug(debug: dict[str, Any] | None) -> dict[str, Any
     }
 
 
+def _normalized_research_values(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, (list, tuple, set)):
+        return []
+    return sorted({str(item).strip().lower() for item in value if str(item).strip()})
+
+
+def _research_regime_reason(decision: Any) -> str | None:
+    debug = decision.debug if isinstance(getattr(decision, "debug", None), dict) else {}
+    snapshot = debug.get("market_snapshot_v2", {}) or {}
+    timeframes = snapshot.get("timeframes", {}) or {}
+    primary = timeframes.get("15m", {}) or {}
+    regime_inputs = primary.get("regime_inputs", {}) or {}
+    detection = regime_inputs.get("v1_regime_detection_inputs", {}) or {}
+    reason = detection.get("reason")
+    return str(reason).strip().lower() if reason is not None and str(reason).strip() else None
+
+
+def _research_experiment_rejection(
+    decision: Any,
+    plan: dict[str, Any],
+    config: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Apply explicit backtest-only research gates after a valid entry plan exists.
+
+    These gates are disabled by default so the production-parity baseline is not
+    changed. An enabled run is an experiment and must not be labelled baseline.
+    """
+    if not config.get("research_experiment_enabled", False):
+        return None
+
+    side = str(plan.get("side") or getattr(decision, "side", "") or "").strip().lower()
+    score = float(plan.get("score") or getattr(decision, "score", 0.0) or 0.0)
+    regime_reason = _research_regime_reason(decision)
+    allowed_sides = set(config.get("research_allowed_sides") or [])
+    excluded_regime_reasons = set(config.get("research_excluded_regime_reasons") or [])
+    minimum_score = config.get("research_min_strategy_score")
+
+    rejection: str | None = None
+    if allowed_sides and side not in allowed_sides:
+        rejection = "side_not_allowed"
+    elif minimum_score is not None and score < float(minimum_score):
+        rejection = "score_below_experiment_minimum"
+    elif regime_reason and regime_reason in excluded_regime_reasons:
+        rejection = "regime_reason_excluded"
+
+    if rejection is None:
+        return None
+    return {
+        "reason": rejection,
+        "side": side,
+        "strategy_score": score,
+        "regime_reason": regime_reason,
+        "allowed_sides": sorted(allowed_sides),
+        "minimum_strategy_score": minimum_score,
+        "excluded_regime_reasons": sorted(excluded_regime_reasons),
+    }
+
+
 
 def _normalize_backtest_timeline_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """Force production-parity backtest clocking.
@@ -287,6 +349,15 @@ def _normalize_config(payload: dict[str, Any]) -> dict[str, Any]:
         "risk_weekly_drawdown_threshold_pct": float(payload.get("risk_weekly_drawdown_threshold_pct", 5.0)),
         "risk_weekly_drawdown_score_penalty": int(payload.get("risk_weekly_drawdown_score_penalty", 10)),
         "risk_base_trade_score_threshold": int(payload.get("risk_base_trade_score_threshold", 75)),
+        # Backtest-only research gates. They are intentionally inert unless the
+        # caller explicitly marks the run as an experiment.
+        "research_experiment_enabled": bool(payload.get("research_experiment_enabled", False)),
+        "research_allowed_sides": _normalized_research_values(payload.get("research_allowed_sides")),
+        "research_excluded_regime_reasons": _normalized_research_values(payload.get("research_excluded_regime_reasons")),
+        "research_min_strategy_score": (
+            float(payload["research_min_strategy_score"])
+            if payload.get("research_min_strategy_score") is not None else None
+        ),
     }
 
 
@@ -2393,6 +2464,20 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                     dynamic_risk_pct(equity, config["risk_max_risk_pct"]),
                 )
                 if not plan:
+                    continue
+
+                experiment_rejection = _research_experiment_rejection(decision, plan, config)
+                if experiment_rejection:
+                    _log(
+                        run_id,
+                        "RESEARCH_EXPERIMENT_REJECTED",
+                        f"{symbol} entry excluded by a backtest-only research gate.",
+                        {
+                            "cycle_index": cycle_index,
+                            "symbol": symbol,
+                            "experiment": experiment_rejection,
+                        },
+                    )
                     continue
 
                 strategy_signal = (decision.debug.get("strategy_signal", {}) or {})

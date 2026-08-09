@@ -35,6 +35,7 @@ from backtest_async import start_backtest_job, get_backtest_job, cancel_backtest
 from backtest_analytics import fetch_backtest_analytics
 from backtest_chart_data import fetch_backtest_chart_data
 from research_analytics import fetch_backtest_research_analytics
+from robustness_analytics import fetch_backtest_robustness
 from strategies.registry import get_strategy_detail, list_strategies
 from strategies.validation import validate_strategy_payload
 
@@ -50,6 +51,13 @@ def _read_json(handler: BaseHTTPRequestHandler) -> dict:
 def _query_int(query: dict, key: str, default: int) -> int:
     try:
         return int(query.get(key, [str(default)])[0])
+    except Exception:
+        return default
+
+
+def _query_float(query: dict, key: str, default: float) -> float:
+    try:
+        return float(query.get(key, [str(default)])[0])
     except Exception:
         return default
 
@@ -187,6 +195,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/backtests/run/logs",
                     "/backtests/run/result-bundle",
                     "/backtests/run/research-analytics",
+                    "/backtests/run/robustness",
                 ],
             })
             return
@@ -261,6 +270,36 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 result = fetch_backtest_research_analytics(run_id)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc), "run_id": run_id}, status=500)
+                return
+            self._send_json(result, status=200 if result.get("ok") else 404)
+            return
+
+        if parsed.path == "/backtests/run/robustness":
+            run_id = self._run_id_or_error(query)
+            if run_id is None:
+                return
+            compare_run_id = _query_int(query, "compare_run_id", 0)
+            risk_value = query.get("risk_per_trade_pct", [None])[0]
+            try:
+                risk_per_trade_pct = float(risk_value) if risk_value not in (None, "") else None
+            except Exception:
+                risk_per_trade_pct = None
+            try:
+                result = fetch_backtest_robustness(
+                    run_id,
+                    compare_run_id=compare_run_id or None,
+                    simulations=_query_int(query, "simulations", 2000),
+                    seed=_query_int(query, "seed", 19002),
+                    block_days=_query_int(query, "block_days", 7),
+                    fee_multiplier=_query_float(query, "fee_multiplier", 1.0),
+                    extra_slippage_bps=_query_float(query, "extra_slippage_bps", 0.0),
+                    skip_probability=_query_float(query, "skip_probability", 0.0),
+                    volatility_multiplier=_query_float(query, "volatility_multiplier", 1.0),
+                    risk_per_trade_pct=risk_per_trade_pct,
+                    ruin_equity_pct=_query_float(query, "ruin_equity_pct", 50.0),
+                )
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc), "run_id": run_id}, status=500)
                 return

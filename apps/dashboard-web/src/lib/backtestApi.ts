@@ -6,6 +6,7 @@ import type {
   BacktestJobProgress,
   BacktestAnalyticsResponse,
   BacktestResearchAnalyticsResponse,
+  BacktestRobustnessResponse,
   BacktestChartDataResponse,
   BacktestPagedRowsResponse,
   BacktestResultBundleResponse,
@@ -128,6 +129,35 @@ export function fetchBacktestAnalytics(runId: number) {
 
 export function fetchBacktestResearchAnalytics(runId: number) {
   return getJson<BacktestResearchAnalyticsResponse>(`/backtest/research-analytics?run_id=${runId}`);
+}
+
+export function fetchBacktestRobustness(
+  runId: number,
+  options: {
+    compareRunId?: number;
+    simulations?: number;
+    seed?: number;
+    blockDays?: number;
+    feeMultiplier?: number;
+    extraSlippageBps?: number;
+    skipProbability?: number;
+    volatilityMultiplier?: number;
+    riskPerTradePct?: number;
+    ruinEquityPct?: number;
+  } = {},
+) {
+  const query = new URLSearchParams({ run_id: String(runId) });
+  if (options.compareRunId) query.set("compare_run_id", String(options.compareRunId));
+  if (options.simulations !== undefined) query.set("simulations", String(options.simulations));
+  if (options.seed !== undefined) query.set("seed", String(options.seed));
+  if (options.blockDays !== undefined) query.set("block_days", String(options.blockDays));
+  if (options.feeMultiplier !== undefined) query.set("fee_multiplier", String(options.feeMultiplier));
+  if (options.extraSlippageBps !== undefined) query.set("extra_slippage_bps", String(options.extraSlippageBps));
+  if (options.skipProbability !== undefined) query.set("skip_probability", String(options.skipProbability));
+  if (options.volatilityMultiplier !== undefined) query.set("volatility_multiplier", String(options.volatilityMultiplier));
+  if (options.riskPerTradePct !== undefined) query.set("risk_per_trade_pct", String(options.riskPerTradePct));
+  if (options.ruinEquityPct !== undefined) query.set("ruin_equity_pct", String(options.ruinEquityPct));
+  return getJson<BacktestRobustnessResponse>(`/backtest/robustness?${query.toString()}`);
 }
 
 

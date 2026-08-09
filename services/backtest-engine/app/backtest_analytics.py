@@ -96,9 +96,20 @@ def _trade_gross(trade: dict[str, Any]) -> float:
     return _trade_net(trade) + _trade_fees(trade)
 
 
-def _trade_r(trade: dict[str, Any]) -> float | None:
-    value = _first(trade, ["r_multiple", "r", "risk_reward", "rr"], None)
-    return _to_float(value, None)
+def _position_r(position: dict[str, Any]) -> float | None:
+    """Use immutable entry risk; adaptive stops must never change the R denominator."""
+    metadata = position.get("metadata_json") if isinstance(position.get("metadata_json"), dict) else {}
+    entry = _to_float(position.get("entry_price"), _to_float(metadata.get("entry"), None))
+    stop = _to_float(
+        metadata.get("original_stop"),
+        _to_float(metadata.get("initial_stop"), _to_float(position.get("stop_price"), None)),
+    )
+    quantity = _to_float(metadata.get("original_qty"), _to_float(position.get("size"), None))
+    net = _to_float(position.get("realized_pnl"), None)
+    if entry is None or stop is None or quantity is None or net is None:
+        return None
+    initial_risk = abs(entry - stop) * abs(quantity)
+    return net / initial_risk if initial_risk > 1e-12 else None
 
 
 def _trade_hold_seconds(trade: dict[str, Any]) -> float | None:
@@ -197,7 +208,7 @@ def fetch_backtest_analytics(run_id: int) -> dict[str, Any]:
     win_rate = len(wins) / trade_count if trade_count else None
     profit_factor = sum(wins) / abs(sum(losses)) if losses else None
     expectancy = net_pnl / trade_count if trade_count else None
-    r_values = [value for value in (_trade_r(trade) for trade in trades) if value is not None]
+    r_values = [value for value in (_position_r(position) for position in positions) if value is not None]
     average_r = sum(r_values) / len(r_values) if r_values else None
     hold_values = [value for value in (_trade_hold_seconds(trade) for trade in trades) if value is not None]
     average_hold_seconds = sum(hold_values) / len(hold_values) if hold_values else None
@@ -241,7 +252,12 @@ def fetch_backtest_analytics(run_id: int) -> dict[str, Any]:
         _metric("Profit factor", profit_factor, available=profit_factor is not None),
         _metric("Win rate", win_rate, unit="ratio", available=win_rate is not None),
         _metric("Expectancy", expectancy, unit="currency_per_trade", available=expectancy is not None),
-        _metric("Average R", average_r, available=average_r is not None),
+        _metric(
+            "Average R",
+            average_r,
+            available=average_r is not None,
+            description="Closed-position realized PnL divided by immutable original entry risk.",
+        ),
         _metric("Best symbol", best_symbol["key"] if best_symbol else None, available=best_symbol is not None),
         _metric("Worst symbol", worst_symbol["key"] if worst_symbol else None, available=worst_symbol is not None),
         _metric("Best regime", best_regime["key"] if best_regime else None, available=best_regime is not None),

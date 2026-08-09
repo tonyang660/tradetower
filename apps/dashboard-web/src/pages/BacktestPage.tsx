@@ -29,6 +29,7 @@ import BacktestStrategyDetailPanel from "../components/backtest/BacktestStrategy
 import BacktestValidationPanel from "../components/backtest/BacktestValidationPanel";
 import BacktestExpandedMetricsPanel from "../components/backtest/BacktestExpandedMetricsPanel";
 import BacktestResearchAnalyticsPanel from "../components/backtest/BacktestResearchAnalyticsPanel";
+import BacktestRobustnessPanel from "../components/backtest/BacktestRobustnessPanel";
 import BacktestChartsPanel from "../components/backtest/BacktestChartsPanel";
 import BacktestRunInspector from "../components/backtest/BacktestRunInspector";
 
@@ -53,6 +54,7 @@ const DEFAULT_CONFIG: BacktestRunConfig = {
   limit_order_fill_ratio: 1.0,
   slippage_bps: 3,
   spread_bps: 0,
+  sl2_enabled: true,
   execution_mode: "current_engine",
   macro_bias_mode: "strategy_default",
   regime_model_version: "feature_factory_v2",
@@ -64,6 +66,10 @@ const DEFAULT_CONFIG: BacktestRunConfig = {
   warmup_required_bars: 250,
   preflight_strict: true,
   strategy_validation_strict_timeframes: false,
+  research_experiment_enabled: false,
+  research_allowed_sides: [],
+  research_excluded_regime_reasons: [],
+  research_min_strategy_score: null,
 };
 
 const TIMEFRAME_OPTIONS = ["5m", "15m", "1h", "4h", "1d"];
@@ -511,6 +517,69 @@ export default function BacktestPage() {
                 </Field>
               </div>
 
+              <div className="rounded-2xl border border-amber-300/15 bg-amber-500/8 p-4">
+                <label className="flex items-center justify-between gap-3 text-sm text-amber-100/80">
+                  <span>
+                    <span className="block font-medium">Controlled research experiment</span>
+                    <span className="mt-1 block text-xs text-amber-100/50">Default off preserves the production-parity baseline.</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.research_experiment_enabled)}
+                    onChange={(event) => update("research_experiment_enabled", event.target.checked)}
+                    className="h-4 w-4 accent-amber-300"
+                  />
+                </label>
+                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                  <Field label="Allowed side">
+                    <select
+                      className={inputClass()}
+                      disabled={!config.research_experiment_enabled}
+                      value={config.research_allowed_sides?.[0] ?? "all"}
+                      onChange={(event) => update(
+                        "research_allowed_sides",
+                        event.target.value === "all" ? [] : [event.target.value as "long" | "short"],
+                      )}
+                    >
+                      <option className="bg-slate-950" value="all">Long and short</option>
+                      <option className="bg-slate-950" value="long">Long only</option>
+                      <option className="bg-slate-950" value="short">Short only</option>
+                    </select>
+                  </Field>
+                  <Field label="Minimum strategy score">
+                    <input
+                      className={inputClass()}
+                      type="number"
+                      disabled={!config.research_experiment_enabled}
+                      value={config.research_min_strategy_score ?? ""}
+                      placeholder="Baseline threshold"
+                      onChange={(event) => update("research_min_strategy_score", event.target.value === "" ? null : Number(event.target.value))}
+                    />
+                  </Field>
+                  <Field label="Excluded regime reasons" hint="Comma-separated exact reason keys, e.g. default_sideways.">
+                    <input
+                      className={inputClass()}
+                      disabled={!config.research_experiment_enabled}
+                      value={(config.research_excluded_regime_reasons ?? []).join(", ")}
+                      onChange={(event) => update(
+                        "research_excluded_regime_reasons",
+                        event.target.value.split(",").map((value) => value.trim().toLowerCase()).filter(Boolean),
+                      )}
+                    />
+                  </Field>
+                  <Field label="Secondary stop (SL2)" hint="Change this alone for the SL2 on/off experiment.">
+                    <select
+                      className={inputClass()}
+                      value={config.sl2_enabled === false ? "disabled" : "enabled"}
+                      onChange={(event) => update("sl2_enabled", event.target.value === "enabled")}
+                    >
+                      <option className="bg-slate-950" value="enabled">Enabled (baseline)</option>
+                      <option className="bg-slate-950" value="disabled">Disabled</option>
+                    </select>
+                  </Field>
+                </div>
+              </div>
+
               {validation.length ? (
                 <div className="rounded-2xl border border-amber-300/20 bg-amber-400/10 p-3 text-sm text-amber-100">
                   <div className="mb-1 flex items-center gap-2 font-medium"><AlertTriangle size={15} />Fix before running</div>
@@ -632,6 +701,7 @@ export default function BacktestPage() {
 
           <BacktestExpandedMetricsPanel runId={currentRunId} />
           <BacktestResearchAnalyticsPanel runId={currentRunId} />
+          <BacktestRobustnessPanel runId={currentRunId} />
           <BacktestChartsPanel runId={currentRunId} />
           <BacktestRunInspector runId={currentRunId} />
         </div>
