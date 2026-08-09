@@ -354,23 +354,54 @@ def _update_order_fill(order_id: int, filled_price: float, quantity: float, fee:
                 slippage=ABS(%s - requested_price),
                 filled_at=%s,
                 details_json=COALESCE(details_json, '{}'::jsonb) || %s::jsonb
-            WHERE order_id=%s
+            WHERE order_id=%s AND status='open'
             """,
             (filled_price, quantity, filled_price, quantity, fee, filled_price, timestamp, _json(details or {}), order_id),
         )
 
 
-def _update_order_status(order_id: int, status: str, timestamp, details: dict[str, Any] | None = None) -> None:
+def _update_order_status(order_id: int, status: str, timestamp, details: dict[str, Any] | None = None) -> bool:
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """
             UPDATE backtest_orders
             SET status=%s,
                 details_json=COALESCE(details_json, '{}'::jsonb) || %s::jsonb
-            WHERE order_id=%s
+            WHERE order_id=%s AND status='open'
             """,
             (status, _json(details or {}), order_id),
         )
+        return cur.rowcount > 0
+
+
+def _cancel_open_position_orders(
+    position: dict[str, Any],
+    timestamp,
+    reason: str,
+) -> set[int]:
+    """Cancel only still-open protective siblings after a terminal close."""
+    order_ids = {
+        int(order_id)
+        for order_id in (position.get("protective_order_ids") or {}).values()
+        if order_id
+    }
+    if position.get("sl2_order_id"):
+        order_ids.add(int(position["sl2_order_id"]))
+
+    cancelled: set[int] = set()
+    for order_id in order_ids:
+        if _update_order_status(
+            order_id,
+            "cancelled",
+            timestamp,
+            {
+                "reason": reason,
+                "position_id": position.get("position_id"),
+                "remaining_position_size": 0.0,
+            },
+        ):
+            cancelled.add(order_id)
+    return cancelled
 
 
 
@@ -557,7 +588,7 @@ def _update_open_order_quantity(order_id: int, quantity: float, timestamp, detai
             SET quantity=%s,
                 notional=ABS(requested_price * %s),
                 details_json=COALESCE(details_json, '{}'::jsonb) || %s::jsonb
-            WHERE order_id=%s
+            WHERE order_id=%s AND status='open'
             """,
             (quantity, quantity, _json(details or {}), order_id),
         )
@@ -573,7 +604,7 @@ def _update_open_order_price_quantity(order_id: int, price: float, quantity: flo
                 quantity=%s,
                 notional=ABS(%s * %s),
                 details_json=COALESCE(details_json, '{}'::jsonb) || %s::jsonb
-            WHERE order_id=%s
+            WHERE order_id=%s AND status='open'
             """,
             (price, quantity, price, quantity, _json(details or {}), order_id),
         )
@@ -1187,10 +1218,22 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                         position["stop"] = float(near_tp_event["proposed_stop"])
                         stop_id = (position.get("protective_order_ids") or {}).get("stop_loss")
                         if stop_id:
+                            near_tp_stop_cover = float(position["qty"])
+                            if position.get("primary_stop_consumed", False):
+                                near_tp_stop_cover = 0.0
+                            elif position.get("sl2_order_id") and position.get("sl2"):
+                                near_tp_stop_cover = max(
+                                    0.0,
+                                    float(position["qty"])
+                                    - min(
+                                        float(position["qty"]),
+                                        float((position.get("sl2") or {}).get("requested_size") or 0.0),
+                                    ),
+                                )
                             _update_open_order_price_quantity(
                                 int(stop_id),
                                 position["stop"],
-                                position["qty"],
+                                near_tp_stop_cover,
                                 snapshot.timestamp,
                                 {"reason": "NEAR_TP_REVERSAL_MOVE_STOP_TO_BREAKEVEN", "near_tp_reversal": near_tp_event},
                             )
@@ -1216,10 +1259,215 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                 )
 
                 stop_hit = False
-                if position["side"] == "long":
-                    stop_hit = snapshot.lows[symbol] <= position["stop"]
-                else:
-                    stop_hit = snapshot.highs[symbol] >= position["stop"]
+                if not position.get("primary_stop_consumed", False):
+                    if position["side"] == "long":
+                        stop_hit = snapshot.lows[symbol] <= position["stop"]
+                    else:
+                        stop_hit = snapshot.highs[symbol] >= position["stop"]
+
+                # An SL2 created on a prior cycle must remain executable. The
+                # Phase 18J/K creation blocks below intentionally suppress a
+                # same-candle fill, but their creation guards cannot also own
+                # evaluation of an already-active order. Primary SL keeps the
+                # same-candle precedence used by production paper execution.
+                active_defensive_sl2 = position.get("sl2") if defensive_sl2_active else None
+                if (
+                    active_defensive_sl2
+                    and not stop_hit
+                    and sl2_touched(
+                        side=position["side"],
+                        stop_price=float(active_defensive_sl2["requested_price"]),
+                        candle_high=snapshot.highs[symbol],
+                        candle_low=snapshot.lows[symbol],
+                    )
+                ):
+                    sl2_trigger = str(position.get("defensive_sl2_trigger") or "unknown")
+                    sl2_reason = (
+                        "REGIME_CHANGE_SL2"
+                        if sl2_trigger == "regime_change"
+                        else "VOLATILITY_SPIKE_SL2"
+                    )
+                    sl2_event = (
+                        position.get("regime_change_sl2_event")
+                        if sl2_trigger == "regime_change"
+                        else position.get("volatility_spike_sl2_event")
+                    )
+                    sl2_price = float(active_defensive_sl2["requested_price"])
+                    quantity_before_sl2 = float(position["qty"])
+                    sl2_size = min(quantity_before_sl2, float(active_defensive_sl2["requested_size"]))
+
+                    if sl2_size > 0:
+                        sl2_gross = realized_gross_for_exit(position, sl2_price, sl2_size)
+                        sl2_fee_details = fee_model.fee_details(abs(sl2_price * sl2_size), "maker")
+                        sl2_fee = float(sl2_fee_details["fee"])
+                        sl2_cash_delta = sl2_gross - sl2_fee
+                        sl2_is_final = sl2_size >= quantity_before_sl2 - 1e-12
+                        position_gross_after_sl2 = float(position.get("realized_exit_gross", 0.0)) + sl2_gross
+                        position_net_after_sl2 = position_gross_after_sl2 - float(position["fees"]) - sl2_fee
+
+                        cash += sl2_cash_delta
+                        realized_pnl += sl2_cash_delta
+
+                        if position.get("sl2_order_id"):
+                            _update_order_fill(
+                                int(position["sl2_order_id"]),
+                                sl2_price,
+                                sl2_size,
+                                sl2_fee,
+                                snapshot.timestamp,
+                                {
+                                    "sl2_trigger": sl2_trigger,
+                                    "sl2_event": sl2_event,
+                                    "fee_details": sl2_fee_details,
+                                    "remaining_position_size": max(0.0, quantity_before_sl2 - sl2_size),
+                                },
+                            )
+
+                        remaining_after_sl2 = max(0.0, quantity_before_sl2 - sl2_size)
+                        record_position_event(
+                            run_id=run_id,
+                            position=position,
+                            event_type=f"{sl2_reason}_FILLED",
+                            event_time=snapshot.timestamp,
+                            price=sl2_price,
+                            quantity=sl2_size,
+                            gross_pnl=sl2_gross,
+                            fee=sl2_fee,
+                            net_pnl=sl2_cash_delta,
+                            remaining_size=remaining_after_sl2,
+                            order_id=int(position["sl2_order_id"]) if position.get("sl2_order_id") else None,
+                            reason=sl2_reason,
+                            details={
+                                "sl2_trigger": sl2_trigger,
+                                "sl2_event": sl2_event,
+                                "fee_details": sl2_fee_details,
+                                "terminal_fill": sl2_is_final,
+                            },
+                        )
+
+                        sl2_orders_filled += 1
+                        if sl2_trigger == "regime_change":
+                            regime_change_sl2_fills += 1
+                            position["regime_change_sl2_active"] = False
+                            position["regime_change_sl2_consumed"] = True
+                        else:
+                            volatility_spike_sl2_fills += 1
+                            position["volatility_spike_sl2_active"] = False
+                            position["volatility_spike_sl2_consumed"] = True
+                        position["sl2_active"] = False
+                        position["defensive_sl2_consumed"] = True
+                        position["sl2"] = None
+
+                        if sl2_is_final:
+                            _close_position(
+                                run_id,
+                                position,
+                                snapshot.timestamp,
+                                sl2_price,
+                                sl2_size,
+                                sl2_gross,
+                                sl2_fee,
+                                position_gross_after_sl2,
+                                position_net_after_sl2,
+                                sl2_reason,
+                            )
+                            guardian_state.record_completed_trade(
+                                timestamp=snapshot.timestamp,
+                                realized_pnl=position_net_after_sl2,
+                                policy=guardian_policy,
+                            )
+                            record_position_event(
+                                run_id=run_id,
+                                position=position,
+                                event_type="POSITION_CLOSED",
+                                event_time=snapshot.timestamp,
+                                price=sl2_price,
+                                quantity=sl2_size,
+                                gross_pnl=sl2_gross,
+                                fee=sl2_fee,
+                                net_pnl=sl2_cash_delta,
+                                remaining_size=0.0,
+                                reason=sl2_reason,
+                                details={
+                                    "exit_reason": sl2_reason,
+                                    "sl2_trigger": sl2_trigger,
+                                    "position_net_pnl": position_net_after_sl2,
+                                },
+                            )
+                            cancelled_ids = _cancel_open_position_orders(
+                                position,
+                                snapshot.timestamp,
+                                f"POSITION_CLOSED_{sl2_reason}",
+                            )
+                            if position.get("sl2_order_id") and int(position["sl2_order_id"]) in cancelled_ids:
+                                sl2_orders_cancelled += 1
+                            _log(
+                                run_id,
+                                f"{sl2_reason}_FILLED",
+                                f"{symbol} active SL2 filled and closed the remaining position.",
+                                {
+                                    "cycle_index": cycle_index,
+                                    "symbol": symbol,
+                                    "price": sl2_price,
+                                    "size": sl2_size,
+                                    "net_pnl": sl2_cash_delta,
+                                    "remaining_size": 0.0,
+                                    "terminal_fill": True,
+                                },
+                            )
+                            del open_positions[symbol]
+                            continue
+
+                        position["qty"] = remaining_after_sl2
+                        position["fees"] += sl2_fee
+                        position["exit_fees"] = float(position.get("exit_fees", 0.0)) + sl2_fee
+                        position["realized_exit_gross"] = position_gross_after_sl2
+                        position.setdefault("partial_tp_filled", []).append(sl2_reason.lower())
+
+                        stop_id = (position.get("protective_order_ids") or {}).get("stop_loss")
+                        if stop_id and not position.get("primary_stop_consumed", False):
+                            _update_open_order_quantity(
+                                int(stop_id),
+                                position["qty"],
+                                snapshot.timestamp,
+                                {
+                                    "reason": "STOP_RESIZED_AFTER_SL2_FILL",
+                                    "remaining_position_size": position["qty"],
+                                    "sl2_trigger": sl2_trigger,
+                                },
+                            )
+
+                        _insert_partial_trade(
+                            run_id,
+                            position,
+                            sl2_reason,
+                            snapshot.timestamp,
+                            sl2_price,
+                            sl2_size,
+                            sl2_gross,
+                            sl2_fee,
+                            sl2_cash_delta,
+                            {
+                                "sl2_trigger": sl2_trigger,
+                                "sl2_event": sl2_event,
+                                "fee_details": sl2_fee_details,
+                            },
+                        )
+                        _log(
+                            run_id,
+                            f"{sl2_reason}_FILLED",
+                            f"{symbol} active SL2 filled.",
+                            {
+                                "cycle_index": cycle_index,
+                                "symbol": symbol,
+                                "price": sl2_price,
+                                "size": sl2_size,
+                                "net_pnl": sl2_cash_delta,
+                                "remaining_size": position["qty"],
+                                "terminal_fill": False,
+                            },
+                        )
+                        continue
 
                 # Phase 18J: regime-change SL2 protection.
                 # This runs before the normal stop/TP ladder. It only closes a
@@ -1544,11 +1792,19 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
 
                 stop_loss_event = None
                 if stop_hit:
+                    active_sl2_for_split = position.get("sl2") if defensive_sl2_active else None
+                    sl2_cover_size = min(
+                        float(position["qty"]),
+                        float((active_sl2_for_split or {}).get("requested_size") or 0.0),
+                    )
+                    primary_stop_requested_size = max(0.0, float(position["qty"]) - sl2_cover_size)
+                    if primary_stop_requested_size <= 1e-12:
+                        primary_stop_requested_size = float(position["qty"])
                     stop_loss_event = evaluate_stop_loss_order(
                         position=position,
                         original_stop_price=position["stop"],
                         latest_price=snapshot.closes[symbol],
-                        requested_size=position["qty"],
+                        requested_size=primary_stop_requested_size,
                         timestamp=snapshot.timestamp,
                         config=config,
                     )
@@ -1561,12 +1817,14 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                         if stop_id:
                             _update_open_order_quantity(
                                 int(stop_id),
-                                position["qty"],
+                                primary_stop_requested_size,
                                 snapshot.timestamp,
                                 {
                                     "stop_loss_event": stop_loss_event,
                                     "reason": "STOP_LIMIT_REPRICE_ATTEMPT",
                                     "remaining_position_size": position["qty"],
+                                    "primary_stop_requested_size": primary_stop_requested_size,
+                                    "sl2_cover_size": sl2_cover_size,
                                     "requested_price": stop_loss_event.get("requested_price"),
                                 },
                             )
@@ -1614,10 +1872,18 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                                 )
 
                             stop_id = (position.get("protective_order_ids") or {}).get("stop_loss")
-                            active_sl2_id = position.get("sl2_order_id") if position.get("regime_change_sl2_active") else None
+                            active_sl2_id = (
+                                position.get("sl2_order_id")
+                                if position.get("regime_change_sl2_active")
+                                or position.get("volatility_spike_sl2_active")
+                                else None
+                            )
                             remaining_after_tp = float(position["qty"])
 
-                            if active_sl2_id:
+                            if active_sl2_id and position.get("primary_stop_consumed", False):
+                                stop_cover_size = 0.0
+                                sl2_cover_size = remaining_after_tp
+                            elif active_sl2_id:
                                 stop_cover_size = remaining_after_tp * 0.5
                                 sl2_cover_size = remaining_after_tp - stop_cover_size
                             else:
@@ -1776,11 +2042,19 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                         }
                     elif is_stop_loss_fill:
                         if stop_loss_event is None:
+                            active_sl2_for_split = position.get("sl2") if defensive_sl2_active else None
+                            sl2_cover_size = min(
+                                float(position["qty"]),
+                                float((active_sl2_for_split or {}).get("requested_size") or 0.0),
+                            )
+                            primary_stop_requested_size = max(0.0, float(position["qty"]) - sl2_cover_size)
+                            if primary_stop_requested_size <= 1e-12:
+                                primary_stop_requested_size = float(position["qty"])
                             stop_loss_event = evaluate_stop_loss_order(
                                 position=position,
                                 original_stop_price=position["stop"],
                                 latest_price=snapshot.closes[symbol],
-                                requested_size=position["qty"],
+                                requested_size=primary_stop_requested_size,
                                 timestamp=snapshot.timestamp,
                                 config=config,
                             )
@@ -1799,7 +2073,7 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                                 config=config,
                                 position_side=position["side"],
                                 requested_price=float(stop_loss_event["requested_price"]),
-                                requested_size=position["qty"],
+                                requested_size=float(stop_loss_event.get("requested_size") or primary_stop_requested_size),
                                 timestamp=snapshot.timestamp,
                                 reason="STOP_LOSS_MARKET_FALLBACK",
                             )
@@ -1828,10 +2102,99 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                         filled_exit = float(exit_fill["filled_price"])
                         filled_exit_size = float(exit_fill["filled_size"])
 
-                    remaining_gross = _unrealized(position, filled_exit)
-                    gross = float(position.get("realized_exit_gross", 0.0)) + remaining_gross
                     exit_fee_details = fee_model.fee_details(abs(filled_exit * filled_exit_size), exit_fill.get("liquidity"))
                     exit_fee = float(exit_fee_details["fee"])
+
+                    # Production splits SL1/SL2 coverage when a defensive SL2
+                    # is active. A primary stop fill must therefore consume
+                    # only its own covered quantity instead of bypassing SL2
+                    # by closing the entire remaining position.
+                    if is_stop_loss_fill and filled_exit_size < float(position["qty"]) - 1e-12:
+                        primary_stop_gross = realized_gross_for_exit(position, filled_exit, filled_exit_size)
+                        primary_stop_cash_delta = primary_stop_gross - exit_fee
+                        cash += primary_stop_cash_delta
+                        realized_pnl += primary_stop_cash_delta
+                        position["qty"] = max(0.0, float(position["qty"]) - filled_exit_size)
+                        position["fees"] += exit_fee
+                        position["exit_fees"] = float(position.get("exit_fees", 0.0)) + exit_fee
+                        position["realized_exit_gross"] = float(position.get("realized_exit_gross", 0.0)) + primary_stop_gross
+                        position["primary_stop_consumed"] = True
+
+                        stop_id = (position.get("protective_order_ids") or {}).get("stop_loss")
+                        if stop_id:
+                            _update_order_fill(
+                                int(stop_id),
+                                filled_exit,
+                                filled_exit_size,
+                                exit_fee,
+                                snapshot.timestamp,
+                                {
+                                    "stop_loss_event": stop_loss_event or exit_fill,
+                                    "fill_model": exit_fill,
+                                    "fee_details": exit_fee_details,
+                                    "remaining_position_size": position["qty"],
+                                    "partial_primary_stop_fill": True,
+                                    "sl2_active": True,
+                                },
+                            )
+
+                        _insert_partial_trade(
+                            run_id,
+                            position,
+                            "STOP_LOSS",
+                            snapshot.timestamp,
+                            filled_exit,
+                            filled_exit_size,
+                            primary_stop_gross,
+                            exit_fee,
+                            primary_stop_cash_delta,
+                            {
+                                "stop_loss_event": stop_loss_event or exit_fill,
+                                "fill_model": exit_fill,
+                                "fee_details": exit_fee_details,
+                                "partial_primary_stop_fill": True,
+                                "sl2_active": True,
+                            },
+                        )
+                        record_position_event(
+                            run_id=run_id,
+                            position=position,
+                            event_type="STOP_LOSS_FILLED",
+                            event_time=snapshot.timestamp,
+                            price=filled_exit,
+                            quantity=filled_exit_size,
+                            gross_pnl=primary_stop_gross,
+                            fee=exit_fee,
+                            net_pnl=primary_stop_cash_delta,
+                            remaining_size=position["qty"],
+                            order_id=int(stop_id) if stop_id else None,
+                            reason="STOP_LOSS",
+                            details={
+                                "stop_loss_event": stop_loss_event or exit_fill,
+                                "fill_model": exit_fill,
+                                "fee_details": exit_fee_details,
+                                "partial_primary_stop_fill": True,
+                                "sl2_active": True,
+                            },
+                        )
+                        _log(
+                            run_id,
+                            "PRIMARY_STOP_PARTIAL_FILL",
+                            f"{symbol} primary stop filled its split coverage; SL2 remains active.",
+                            {
+                                "cycle_index": cycle_index,
+                                "symbol": symbol,
+                                "price": filled_exit,
+                                "size": filled_exit_size,
+                                "net_pnl": primary_stop_cash_delta,
+                                "remaining_size": position["qty"],
+                                "sl2_order_id": position.get("sl2_order_id"),
+                            },
+                        )
+                        continue
+
+                    remaining_gross = _unrealized(position, filled_exit)
+                    gross = float(position.get("realized_exit_gross", 0.0)) + remaining_gross
                     cash_delta = remaining_gross - exit_fee
                     trade_net = gross - position["fees"] - exit_fee
                     cash += cash_delta
@@ -1944,6 +2307,13 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                             "position_net_pnl": trade_net,
                         },
                     )
+                    cancelled_ids = _cancel_open_position_orders(
+                        position,
+                        snapshot.timestamp,
+                        f"POSITION_CLOSED_{exit_reason}",
+                    )
+                    if position.get("sl2_order_id") and int(position["sl2_order_id"]) in cancelled_ids:
+                        sl2_orders_cancelled += 1
                     _log(run_id, "POSITION_CLOSED", f"{symbol} closed via {exit_reason}.", {"cycle_index": cycle_index, "symbol": symbol, "net_pnl": trade_net, "fill_liquidity": exit_fill.get("liquidity"), "order_type": exit_order_type, "stop_action": exit_fill.get("action")})
                     del open_positions[symbol]
 
@@ -2265,6 +2635,13 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                         "position_net_pnl": trade_net,
                     },
                 )
+                cancelled_ids = _cancel_open_position_orders(
+                    position,
+                    last_snapshot.timestamp,
+                    "POSITION_CLOSED_END_OF_BACKTEST",
+                )
+                if position.get("sl2_order_id") and int(position["sl2_order_id"]) in cancelled_ids:
+                    sl2_orders_cancelled += 1
                 del open_positions[symbol]
 
         # Phase 18K-HF3:

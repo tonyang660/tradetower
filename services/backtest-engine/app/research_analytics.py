@@ -10,7 +10,7 @@ from db import get_conn
 from execution_metrics import score_bucket
 
 
-PHASE19A_RESEARCH_ANALYTICS_VERSION = "phase19a_position_research_analytics_v1"
+PHASE19A_RESEARCH_ANALYTICS_VERSION = "phase19a_position_research_analytics_hf1"
 
 
 def _number(value: Any, default: float | None = None) -> float | None:
@@ -155,7 +155,12 @@ def _position_htf_context(signal: dict[str, Any]) -> str:
 
 
 def _score_components(signal: dict[str, Any]) -> dict[str, float]:
-    raw = _mapping(_nested(signal, "score_result", "breakdown"))
+    # The production strategy signal persists score components at the top-level
+    # ``score_breakdown`` key. Retain the older nested shape for compatibility
+    # with proxy/legacy runs.
+    raw = _mapping(signal.get("score_breakdown"))
+    if not raw:
+        raw = _mapping(_nested(signal, "score_result", "breakdown"))
     result: dict[str, float] = {}
     for name, value in raw.items():
         points = _number(_mapping(value).get("points") if isinstance(value, dict) else value, None)
@@ -474,13 +479,15 @@ def _sl2_audit(
     sl2_orders = [order for order in orders if _order_role(order) == "sl2"]
     buckets: dict[str, int] = defaultdict(int)
     triggers: dict[str, dict[str, int]] = defaultdict(lambda: {"created": 0, "filled": 0})
+    close_reasons: dict[str, int] = defaultdict(int)
     sample_rows = []
     run_completed = str(run.get("status") or "").lower() in {"completed", "failed", "cancelled", "canceled"}
     for order in sl2_orders:
         details = _order_details(order)
         status = str(order.get("status") or "unknown").lower()
         reason = str(order.get("reason") or "unknown").upper()
-        trigger = "regime_change" if "REGIME" in reason else "volatility_spike" if "VOLATILITY" in reason else "unknown"
+        trigger_reason = str(details.get("trigger_reason") or reason).upper()
+        trigger = "regime_change" if "REGIME" in trigger_reason else "volatility_spike" if "VOLATILITY" in trigger_reason else "unknown"
         triggers[trigger]["created"] += 1
         if status == "filled":
             category = "filled"
@@ -492,6 +499,7 @@ def _sl2_audit(
             position = position_by_id.get(position_id or -1)
             if position and str(position.get("close_reason") or "unknown") != "unknown":
                 category = "position_closed_before_fill"
+                close_reasons[str(position.get("close_reason") or "unknown").upper()] += 1
             elif run_completed:
                 category = "unresolved_after_run"
             else:
@@ -514,6 +522,10 @@ def _sl2_audit(
         "filled": buckets.get("filled", 0),
         "classifications": [{"key": key, "orders": count} for key, count in sorted(buckets.items())],
         "by_trigger": [{"trigger": key, **values} for key, values in sorted(triggers.items())],
+        "closed_before_fill_by_position_reason": [
+            {"reason": key, "orders": count}
+            for key, count in sorted(close_reasons.items())
+        ],
         "sample_orders": sample_rows,
         "price_touch_classification_available": False,
         "note": (
