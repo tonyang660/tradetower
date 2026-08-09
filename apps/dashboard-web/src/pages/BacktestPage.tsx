@@ -28,6 +28,7 @@ import type { BacktestJobProgress, BacktestRunConfig, BacktestRunResponse, Backt
 import BacktestStrategyDetailPanel from "../components/backtest/BacktestStrategyDetailPanel";
 import BacktestValidationPanel from "../components/backtest/BacktestValidationPanel";
 import BacktestExpandedMetricsPanel from "../components/backtest/BacktestExpandedMetricsPanel";
+import BacktestResearchAnalyticsPanel from "../components/backtest/BacktestResearchAnalyticsPanel";
 import BacktestChartsPanel from "../components/backtest/BacktestChartsPanel";
 import BacktestRunInspector from "../components/backtest/BacktestRunInspector";
 
@@ -630,6 +631,7 @@ export default function BacktestPage() {
           </Panel>
 
           <BacktestExpandedMetricsPanel runId={currentRunId} />
+          <BacktestResearchAnalyticsPanel runId={currentRunId} />
           <BacktestChartsPanel runId={currentRunId} />
           <BacktestRunInspector runId={currentRunId} />
         </div>

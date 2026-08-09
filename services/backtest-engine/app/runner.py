@@ -36,6 +36,68 @@ def _json(value: Any) -> str:
     return json.dumps(value, default=str)
 
 
+def _initialize_research_path(position: dict[str, Any], cycle_index: int) -> None:
+    """Initialize backtest-only excursion tracking without changing execution state."""
+    entry = float(position.get("entry", 0.0) or 0.0)
+    original_stop = float(position.get("original_stop", position.get("stop", entry)) or entry)
+    original_qty = float(position.get("original_qty", position.get("qty", 0.0)) or 0.0)
+    position["research_path"] = {
+        "version": "phase19a_position_path_v1",
+        "resolution": "5m_candle_extrema",
+        "entry_candle_excluded": True,
+        "intrabar_ordering_known": False,
+        "filled_cycle_index": int(cycle_index),
+        "initial_risk": abs(entry - original_stop) * original_qty,
+        "mfe_pnl": 0.0,
+        "mae_pnl": 0.0,
+        "mfe_r": 0.0,
+        "mae_r": 0.0,
+        "mfe_time": position.get("entry_time"),
+        "mae_time": position.get("entry_time"),
+        "observation_count": 0,
+    }
+
+
+def _update_research_path(
+    position: dict[str, Any],
+    *,
+    cycle_index: int,
+    timestamp,
+    candle_high: float,
+    candle_low: float,
+) -> None:
+    """Track bar-extrema MAE/MFE in O(1); values never influence the strategy."""
+    path = position.get("research_path")
+    if not isinstance(path, dict):
+        return
+    if int(cycle_index) <= int(path.get("filled_cycle_index", cycle_index)):
+        return
+
+    entry = float(position.get("entry", 0.0) or 0.0)
+    original_qty = float(position.get("original_qty", position.get("qty", 0.0)) or 0.0)
+    if entry <= 0 or original_qty <= 0:
+        return
+
+    if str(position.get("side") or "").lower() == "long":
+        favorable_pnl = (float(candle_high) - entry) * original_qty
+        adverse_pnl = (float(candle_low) - entry) * original_qty
+    else:
+        favorable_pnl = (entry - float(candle_low)) * original_qty
+        adverse_pnl = (entry - float(candle_high)) * original_qty
+
+    if favorable_pnl > float(path.get("mfe_pnl", 0.0) or 0.0):
+        path["mfe_pnl"] = favorable_pnl
+        path["mfe_time"] = timestamp
+    if adverse_pnl < float(path.get("mae_pnl", 0.0) or 0.0):
+        path["mae_pnl"] = adverse_pnl
+        path["mae_time"] = timestamp
+
+    initial_risk = float(path.get("initial_risk", 0.0) or 0.0)
+    path["mfe_r"] = float(path.get("mfe_pnl", 0.0) or 0.0) / initial_risk if initial_risk else None
+    path["mae_r"] = float(path.get("mae_pnl", 0.0) or 0.0) / initial_risk if initial_risk else None
+    path["observation_count"] = int(path.get("observation_count", 0) or 0) + 1
+
+
 def _compact_cycle_decision_debug(debug: dict[str, Any] | None) -> dict[str, Any]:
     """Keep routine cycle logs useful without persisting full candle snapshots."""
     debug = debug or {}
@@ -377,10 +439,19 @@ def _close_position(
             """
             UPDATE backtest_positions
             SET status='closed', exit_time=%s, exit_price=%s, realized_pnl=%s,
-                unrealized_pnl=0, fees=%s, exit_reason=%s
+                unrealized_pnl=0, fees=%s, exit_reason=%s,
+                metadata_json=COALESCE(metadata_json, '{}'::jsonb) || %s::jsonb
             WHERE position_id=%s
             """,
-            (exit_time, exit_price, position_net_pnl, total_fees, exit_reason, position["position_id"]),
+            (
+                exit_time,
+                exit_price,
+                position_net_pnl,
+                total_fees,
+                exit_reason,
+                _json({"research_path": position.get("research_path", {})}),
+                position["position_id"],
+            ),
         )
         cur.execute(
             """
@@ -1029,6 +1100,7 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                     "leverage": float(pending_order.get("leverage", 0.0)),
                 }
 
+                _initialize_research_path(position, cycle_index)
                 initialize_sl2_state(position)
                 _open_position(run_id, position)
                 record_position_event(
@@ -1092,6 +1164,13 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                     continue
 
                 position["bars"] += 1
+                _update_research_path(
+                    position,
+                    cycle_index=cycle_index,
+                    timestamp=snapshot.timestamp,
+                    candle_high=snapshot.highs[symbol],
+                    candle_low=snapshot.lows[symbol],
+                )
                 requested_exit = snapshot.closes[symbol]
                 exit_reason = None
 

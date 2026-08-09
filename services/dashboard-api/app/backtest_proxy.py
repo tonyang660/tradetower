@@ -64,6 +64,7 @@ def handle_backtest_get(handler, parsed) -> bool:
         "/backtest/run-detail": "/backtests/run",
         "/backtest/summary": "/backtests/run/summary",
         "/backtest/analytics": "/backtests/run/analytics",
+        "/backtest/research-analytics": "/backtests/run/research-analytics",
         "/backtest/charts": "/backtests/run/charts",
         "/backtest/exit-legs": "/backtests/run/exit-legs",
         "/backtest/trades": "/backtests/run/trades",

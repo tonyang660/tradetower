@@ -213,6 +213,108 @@ export type BacktestAnalyticsResponse = {
   error?: string;
 };
 
+export type BacktestResearchBreakdownRow = {
+  key?: string;
+  dimensions?: Record<string, string>;
+  positions: number;
+  gross_pnl: number;
+  net_pnl: number;
+  fees: number;
+  wins: number;
+  losses: number;
+  win_rate: number | null;
+  profit_factor: number | null;
+  expectancy: number | null;
+  average_r: number | null;
+  median_pnl: number | null;
+  p25_pnl: number | null;
+  p75_pnl: number | null;
+  average_hold_seconds: number | null;
+};
+
+export type BacktestResearchAnalyticsResponse = {
+  ok: boolean;
+  version?: string;
+  run_id: number;
+  position_summary?: BacktestResearchBreakdownRow;
+  breakdowns?: {
+    side?: BacktestResearchBreakdownRow[];
+    regime_side?: BacktestResearchBreakdownRow[];
+    strategy_side?: BacktestResearchBreakdownRow[];
+    regime_strategy?: BacktestResearchBreakdownRow[];
+    symbol_side?: BacktestResearchBreakdownRow[];
+    score_regime_side?: BacktestResearchBreakdownRow[];
+  };
+  entry_diagnostics?: {
+    regime_reason?: BacktestResearchBreakdownRow[];
+    bos_status?: BacktestResearchBreakdownRow[];
+    htf_context?: BacktestResearchBreakdownRow[];
+    score_components?: Array<{
+      component: string;
+      positions: number;
+      average_points: number;
+      min_points: number;
+      max_points: number;
+      net_pnl: number;
+      win_rate: number;
+    }>;
+    score_comparison?: {
+      positions: number;
+      coverage: number;
+      average_candidate_score: number | null;
+      average_strategy_score: number | null;
+      average_delta: number | null;
+      note: string;
+    };
+    decision_funnel?: {
+      entry_orders_submitted: number;
+      entry_orders_filled: number;
+      closed_positions: number;
+      production_risk_rejections: number;
+      guardian_rejections: number;
+      candidate_rejections_available: boolean;
+      note: string;
+    };
+  };
+  outcome_paths?: BacktestResearchBreakdownRow[];
+  cost_reconciliation?: {
+    filled_order_fees: number;
+    position_fees: number;
+    exit_leg_allocated_fees: number;
+    run_gross_minus_net: number | null;
+    tolerance: number;
+    reconciled: boolean;
+    differences: Record<string, number | null>;
+    by_role: Array<{ role: string; fills: number; fees: number }>;
+    notes: string[];
+  };
+  secondary_stop_audit?: {
+    created: number;
+    filled: number;
+    classifications: Array<{ key: string; orders: number }>;
+    by_trigger: Array<{ trigger: string; created: number; filled: number }>;
+    sample_orders: any[];
+    price_touch_classification_available: boolean;
+    note: string;
+  };
+  path_metrics?: {
+    available_positions: number;
+    total_positions: number;
+    coverage: number;
+    average_mfe_r: number | null;
+    average_mae_r: number | null;
+    median_mfe_r: number | null;
+    median_mae_r: number | null;
+    average_mfe_captured_ratio: number | null;
+    resolution: string;
+    entry_candle_excluded: boolean;
+    intrabar_ordering_known: boolean;
+    note: string;
+  };
+  availability?: Record<string, number | boolean>;
+  semantics?: Record<string, string>;
+  error?: string;
+};
 
 export type BacktestChartDataResponse = {
   ok: boolean;

@@ -34,6 +34,7 @@ from runner import list_runs, run_backtest, run_detail
 from backtest_async import start_backtest_job, get_backtest_job, cancel_backtest_job
 from backtest_analytics import fetch_backtest_analytics
 from backtest_chart_data import fetch_backtest_chart_data
+from research_analytics import fetch_backtest_research_analytics
 from strategies.registry import get_strategy_detail, list_strategies
 from strategies.validation import validate_strategy_payload
 
@@ -185,6 +186,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/backtests/run/metrics",
                     "/backtests/run/logs",
                     "/backtests/run/result-bundle",
+                    "/backtests/run/research-analytics",
                 ],
             })
             return
@@ -250,6 +252,18 @@ class Handler(BaseHTTPRequestHandler):
             if run_id is None:
                 return
             result = fetch_backtest_analytics(run_id)
+            self._send_json(result, status=200 if result.get("ok") else 404)
+            return
+
+        if parsed.path == "/backtests/run/research-analytics":
+            run_id = self._run_id_or_error(query)
+            if run_id is None:
+                return
+            try:
+                result = fetch_backtest_research_analytics(run_id)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc), "run_id": run_id}, status=500)
+                return
             self._send_json(result, status=200 if result.get("ok") else 404)
             return
 

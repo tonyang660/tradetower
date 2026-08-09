@@ -5,6 +5,7 @@ import type {
   BacktestRunResponse,
   BacktestJobProgress,
   BacktestAnalyticsResponse,
+  BacktestResearchAnalyticsResponse,
   BacktestChartDataResponse,
   BacktestPagedRowsResponse,
   BacktestResultBundleResponse,
@@ -123,6 +124,10 @@ export function cancelBacktest(jobId: string) {
 
 export function fetchBacktestAnalytics(runId: number) {
   return getJson<BacktestAnalyticsResponse>(`/backtest/analytics?run_id=${runId}`);
+}
+
+export function fetchBacktestResearchAnalytics(runId: number) {
+  return getJson<BacktestResearchAnalyticsResponse>(`/backtest/research-analytics?run_id=${runId}`);
 }
 
 
