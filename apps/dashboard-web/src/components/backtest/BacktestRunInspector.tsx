@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, FileJson, Layers3, ListChecks, RefreshCcw, ScrollText } from "lucide-react";
+import { Activity, Download, FileJson, Layers3, ListChecks, RefreshCcw, ScrollText } from "lucide-react";
 import {
   fetchBacktestExitLegs,
   fetchBacktestLogs,
   fetchBacktestPositionEvents,
   fetchBacktestPositions,
   fetchBacktestResultBundle,
+  downloadBacktestExport,
 } from "../../lib/backtestApi";
 
 type InspectorTab = "positions" | "exit_legs" | "position_events" | "logs" | "bundle";
@@ -59,6 +60,13 @@ export default function BacktestRunInspector({ runId }: { runId: number | null |
   const [positionEventsAvailable, setPositionEventsAvailable] = useState<boolean | null>(null);
   const [logs, setLogs] = useState<any[]>([]);
   const [bundle, setBundle] = useState<any | null>(null);
+  const [totals, setTotals] = useState<Record<Exclude<InspectorTab, "bundle">, number>>({
+    positions: 0,
+    exit_legs: 0,
+    position_events: 0,
+    logs: 0,
+  });
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,16 +80,20 @@ export default function BacktestRunInspector({ runId }: { runId: number | null |
       if (tab === "positions") {
         const payload = await fetchBacktestPositions(runId, 250);
         setPositions(payload.positions ?? payload.rows ?? []);
+        setTotals((current) => ({ ...current, positions: payload.total ?? payload.count ?? 0 }));
       } else if (tab === "exit_legs") {
         const payload = await fetchBacktestExitLegs(runId, 250);
         setExitLegs(payload.exit_legs ?? payload.rows ?? []);
+        setTotals((current) => ({ ...current, exit_legs: payload.total ?? payload.count ?? 0 }));
       } else if (tab === "position_events") {
         const payload = await fetchBacktestPositionEvents(runId, 1000);
         setPositionEvents(payload.position_events ?? payload.rows ?? []);
         setPositionEventsAvailable(payload.available !== false);
+        setTotals((current) => ({ ...current, position_events: payload.total ?? payload.count ?? 0 }));
       } else if (tab === "logs") {
         const payload = await fetchBacktestLogs(runId, 250);
         setLogs(payload.logs ?? payload.rows ?? []);
+        setTotals((current) => ({ ...current, logs: payload.total ?? payload.count ?? 0 }));
       } else {
         const payload = await fetchBacktestResultBundle(runId);
         setBundle(payload);
@@ -102,6 +114,23 @@ export default function BacktestRunInspector({ runId }: { runId: number | null |
     if (!bundle) return "";
     return JSON.stringify(bundle, null, 2);
   }, [bundle]);
+
+  const preview = useMemo(() => {
+    if (tab === "bundle") return null;
+    const rows = {
+      positions,
+      exit_legs: exitLegs,
+      position_events: positionEvents,
+      logs,
+    }[tab];
+    return { count: rows.length, total: totals[tab] };
+  }, [exitLegs, logs, positionEvents, positions, tab, totals]);
+
+  function exportCompleteRun() {
+    if (!runId) return;
+    downloadBacktestExport(runId);
+    setExportNotice("Complete export requested. Your browser will save the ZIP when server-side generation finishes.");
+  }
 
   if (!runId) {
     return (
@@ -128,15 +157,26 @@ export default function BacktestRunInspector({ runId }: { runId: number | null |
           <div className="mt-1 text-sm text-white/45">Positions, exit legs, lifecycle events, logs, and raw output for run #{runId}.</div>
         </div>
 
-        <button
-          type="button"
-          onClick={load}
-          disabled={loading}
-          className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-white/8 px-3 py-2 text-sm text-white/70 transition hover:bg-white/12 disabled:opacity-50"
-        >
-          <RefreshCcw size={15} className={loading ? "animate-spin" : ""} />
-          Refresh
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={exportCompleteRun}
+            className="inline-flex items-center gap-2 rounded-2xl border border-cyan-300/25 bg-cyan-400/12 px-3 py-2 text-sm text-cyan-100 transition hover:bg-cyan-400/18"
+            title="Download complete, uncapped run data and analysis"
+          >
+            <Download size={15} />
+            Export complete ZIP
+          </button>
+          <button
+            type="button"
+            onClick={load}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-white/8 px-3 py-2 text-sm text-white/70 transition hover:bg-white/12 disabled:opacity-50"
+          >
+            <RefreshCcw size={15} className={loading ? "animate-spin" : ""} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       <div className="mb-4 flex flex-wrap gap-2">
@@ -161,6 +201,18 @@ export default function BacktestRunInspector({ runId }: { runId: number | null |
           Result bundle
         </TabButton>
       </div>
+
+      {preview && preview.total > preview.count ? (
+        <div className="mb-4 rounded-2xl border border-amber-300/15 bg-amber-400/8 px-4 py-3 text-xs text-amber-100/70">
+          Previewing {preview.count.toLocaleString()} of {preview.total.toLocaleString()} rows. The complete ZIP contains all persisted rows.
+        </div>
+      ) : null}
+
+      {exportNotice ? (
+        <div className="mb-4 rounded-2xl border border-cyan-300/15 bg-cyan-400/8 px-4 py-3 text-xs text-cyan-100/70">
+          {exportNotice}
+        </div>
+      ) : null}
 
       {error ? <div className="mb-4 rounded-2xl border border-rose-300/20 bg-rose-500/10 p-4 text-sm text-rose-100">{error}</div> : null}
 

@@ -36,6 +36,7 @@ from backtest_analytics import fetch_backtest_analytics
 from backtest_chart_data import fetch_backtest_chart_data
 from research_analytics import fetch_backtest_research_analytics
 from robustness_analytics import fetch_backtest_robustness
+from backtest_export import build_backtest_export
 from strategies.registry import get_strategy_detail, list_strategies
 from strategies.validation import validate_strategy_payload
 
@@ -70,6 +71,22 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_download(self, file_object, filename: str, size: int):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            while True:
+                chunk = file_object.read(1024 * 1024)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        finally:
+            file_object.close()
 
     def _run_id_or_error(self, query: dict) -> int | None:
         run_id = _query_int(query, "run_id", 0)
@@ -196,6 +213,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/backtests/run/result-bundle",
                     "/backtests/run/research-analytics",
                     "/backtests/run/robustness",
+                    "/backtests/run/export",
                 ],
             })
             return
@@ -254,6 +272,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc), "run_id": run_id}, status=500)
                 return
             self._send_json(result, status=200 if result.get("ok") else 404)
+            return
+
+        if parsed.path == "/backtests/run/export":
+            run_id = self._run_id_or_error(query)
+            if run_id is None:
+                return
+            try:
+                export_file, filename, size = build_backtest_export(run_id)
+            except LookupError:
+                self._send_json({"ok": False, "error": "run_not_found", "run_id": run_id}, status=404)
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": "run_export_failed", "details": str(exc), "run_id": run_id}, status=500)
+                return
+            self._send_download(export_file, filename, size)
             return
 
         if parsed.path == "/backtests/run/analytics":

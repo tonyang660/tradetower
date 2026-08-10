@@ -37,6 +37,46 @@ def _proxy_get(path: str, query: str = "") -> tuple[dict[str, Any], int]:
         return {"ok": False, "error": "backtest_engine_unreachable", "details": str(exc), "url": url}, 502
 
 
+def _proxy_download(handler, path: str, query: str = "") -> None:
+    url = f"{BACKTEST_ENGINE_BASE_URL}{path}"
+    if query:
+        url = f"{url}?{query}"
+    try:
+        with urllib.request.urlopen(url, timeout=3600) as response:
+            handler.send_response(int(response.status))
+            handler.send_header("Content-Type", response.headers.get("Content-Type", "application/zip"))
+            handler.send_header(
+                "Content-Disposition",
+                response.headers.get("Content-Disposition", 'attachment; filename="tradetower_backtest_export.zip"'),
+            )
+            content_length = response.headers.get("Content-Length")
+            if content_length:
+                handler.send_header("Content-Length", content_length)
+            handler.send_header("Cache-Control", "no-store")
+            handler.send_header("Access-Control-Allow-Origin", "*")
+            handler.send_header("Access-Control-Expose-Headers", "Content-Disposition")
+            handler.end_headers()
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                handler.wfile.write(chunk)
+    except (BrokenPipeError, ConnectionResetError):
+        return
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8")
+        try:
+            payload = json.loads(raw)
+        except Exception:
+            payload = {"ok": False, "error": "backtest_engine_http_error", "status": exc.code, "raw": raw[:500]}
+        handler._send_json(payload, status=exc.code)
+    except Exception as exc:
+        handler._send_json(
+            {"ok": False, "error": "backtest_engine_unreachable", "details": str(exc), "url": url},
+            status=502,
+        )
+
+
 def _proxy_post(path: str, payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
     url = f"{BACKTEST_ENGINE_BASE_URL}{path}"
     body = json.dumps(payload).encode("utf-8")
@@ -56,6 +96,10 @@ def _proxy_post(path: str, payload: dict[str, Any]) -> tuple[dict[str, Any], int
 
 def handle_backtest_get(handler, parsed) -> bool:
     query = parsed.query
+
+    if parsed.path == "/backtest/export":
+        _proxy_download(handler, "/backtests/run/export", query)
+        return True
 
     route_map = {
         "/backtest/strategies": "/strategies",

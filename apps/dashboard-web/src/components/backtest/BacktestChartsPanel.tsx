@@ -58,11 +58,12 @@ function Sparkline({ rows, valueKey, height = 180 }: { rows: Point[]; valueKey: 
   );
 }
 
-function BarChart({ rows, valueKey, labelKey = "key", valueFormatter = money }: { rows: Point[]; valueKey: string; labelKey?: string; valueFormatter?: (value: unknown) => string }) {
+function BarChart({ rows, valueKey, labelKey = "key", valueFormatter = money, maxRows = 10 }: { rows: Point[]; valueKey: string; labelKey?: string; valueFormatter?: (value: unknown) => string; maxRows?: number | null }) {
   const maxAbs = Math.max(1, ...rows.map((row) => Math.abs(Number(row[valueKey]) || 0)));
+  const visibleRows = maxRows === null ? rows : rows.slice(0, maxRows);
   return (
     <div className="space-y-2">
-      {rows.length ? rows.slice(0, 10).map((row) => {
+      {rows.length ? visibleRows.map((row) => {
         const value = Number(row[valueKey]) || 0;
         const width = Math.max(3, Math.abs(value) / maxAbs * 100);
         return (
@@ -75,6 +76,9 @@ function BarChart({ rows, valueKey, labelKey = "key", valueFormatter = money }: 
           </div>
         );
       }) : <div className="rounded-2xl border border-white/10 bg-black/20 p-6 text-center text-sm text-white/35">No data available.</div>}
+      {maxRows !== null && rows.length > visibleRows.length ? (
+        <div className="pt-1 text-xs text-white/35">Showing top {visibleRows.length} of {rows.length}. The complete ZIP includes every row.</div>
+      ) : null}
     </div>
   );
 }
@@ -196,7 +200,7 @@ export default function BacktestChartsPanel({ runId }: { runId: number | null | 
         </ChartCard>
 
         <ChartCard title="Monthly returns" subtitle="Return percentage by month" icon={<BarChart3 size={15} className="text-violet-200" />}>
-          <BarChart rows={monthlyRows} valueKey="value" valueFormatter={pct} />
+          <BarChart rows={monthlyRows} valueKey="value" valueFormatter={pct} maxRows={null} />
         </ChartCard>
 
         <ChartCard title="PnL by symbol" subtitle="Net PnL by traded symbol" icon={<BarChart3 size={15} className="text-emerald-200" />}>

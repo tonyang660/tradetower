@@ -205,3 +205,14 @@ export function fetchBacktestLogs(runId: number, limit = 250, offset = 0) {
 export function fetchBacktestResultBundle(runId: number) {
   return getJson<BacktestResultBundleResponse>(`/backtest/result-bundle?run_id=${runId}`);
 }
+
+export function downloadBacktestExport(runId: number) {
+  const link = document.createElement("a");
+  link.href = `${BASE_URL}/backtest/export?run_id=${encodeURIComponent(String(runId))}`;
+  link.download = `tradetower_backtest_run_${runId}_complete.zip`;
+  link.rel = "noopener";
+  link.target = "_blank";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}

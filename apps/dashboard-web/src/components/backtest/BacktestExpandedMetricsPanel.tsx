@@ -86,6 +86,11 @@ function BreakdownTable({ title, rows }: { title: string; rows: any[] }) {
           )}
         </tbody>
       </table>
+      {rows.length > 8 ? (
+        <div className="border-t border-white/10 bg-black/15 px-4 py-3 text-xs text-white/35">
+          Showing top 8 of {rows.length}. The complete run ZIP includes every breakdown row.
+        </div>
+      ) : null}
     </div>
   );
 }
