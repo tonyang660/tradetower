@@ -23,8 +23,8 @@ if (!BASE_URL) {
   throw new Error("VITE_DASHBOARD_API_BASE_URL is not defined");
 }
 
-async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`);
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`, { signal });
   const text = await res.text();
 
   if (!res.ok) {
@@ -135,8 +135,8 @@ export function fetchSystemHealthBootstrap(accountId = 1) {
   );
 }
 
-export function fetchConfigurationBootstrap() {
-  return getJson<ConfigurationBootstrapResponse>("/bootstrap/configuration");
+export function fetchConfigurationBootstrap(signal?: AbortSignal) {
+  return getJson<ConfigurationBootstrapResponse>("/bootstrap/configuration", signal);
 }
 
 export function validateConfigurationSymbol(symbol: string) {
@@ -180,3 +180,4 @@ export function updateGuardianAccountPolicy(accountId: number, payload: Record<s
     account_id: accountId,
   });
 }
+

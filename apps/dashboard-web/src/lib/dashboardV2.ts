@@ -1,7 +1,7 @@
 import type { SystemHealthPageV2Response, ConfigurationPageV2Response } from "../types/systemConfigurationV2";
 import type { StrategyAnalyticsPageV2Response } from "../types/strategyAnalyticsV2";
 import type { PerformancePageV2Response } from "../types/performanceV2";
-import type { PositionsOrdersV2Response, PositionLifecycleV2Response } from "../types/positionsOrdersV2";
+import type { PositionsOrdersV2Response, PositionLifecycleV2Response, PositionLifecycleEventV2Response, LifecycleEventSource } from "../types/positionsOrdersV2";
 import type { DashboardV2Overview } from "../types/dashboardV2";
 import type { DashboardV2LiveResponse } from "../types/dashboardLiveV2";
 
@@ -11,8 +11,8 @@ if (!BASE_URL) {
   throw new Error("VITE_DASHBOARD_API_BASE_URL is not defined");
 }
 
-async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`);
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`, { signal });
   const text = await res.text();
 
   if (!res.ok) {
@@ -34,15 +34,21 @@ export function fetchDashboardV2Live(accountId = 1, limit = 50) {
   return getJson<DashboardV2LiveResponse>(`/dashboard/v2/live?account_id=${accountId}&limit=${limit}`);
 }
 
-export function fetchPositionsOrdersV2(accountId = 1, recentLimit = 20, executedLimit = 50, lifecycleLimit = 10) {
+export function fetchPositionsOrdersV2(accountId = 1, recentLimit = 20, executedLimit = 50, lifecycleLimit = 10, signal?: AbortSignal) {
   return getJson<PositionsOrdersV2Response>(
-    `/dashboard/v2/positions-orders?account_id=${accountId}&recent_limit=${recentLimit}&executed_limit=${executedLimit}&lifecycle_limit=${lifecycleLimit}`
+    `/dashboard/v2/positions-orders?account_id=${accountId}&recent_limit=${recentLimit}&executed_limit=${executedLimit}&lifecycle_limit=${lifecycleLimit}`, signal
   );
 }
 
-export function fetchPositionLifecycleV2(accountId = 1, positionId: number) {
+export function fetchPositionLifecycleV2(accountId = 1, positionId: number, limit = 50, offset = 0, signal?: AbortSignal) {
   return getJson<PositionLifecycleV2Response>(
-    `/dashboard/v2/positions-orders/lifecycle?account_id=${accountId}&position_id=${positionId}`
+    `/dashboard/v2/positions-orders/lifecycle?account_id=${accountId}&position_id=${positionId}&limit=${limit}&offset=${offset}`, signal
+  );
+}
+
+export function fetchPositionLifecycleEventV2(accountId: number, positionId: number, source: LifecycleEventSource, eventId: string, signal?: AbortSignal) {
+  return getJson<PositionLifecycleEventV2Response>(
+    `/dashboard/v2/positions-orders/lifecycle/event?account_id=${accountId}&position_id=${positionId}&source=${encodeURIComponent(source)}&event_id=${encodeURIComponent(eventId)}`, signal
   );
 }
 
@@ -65,3 +71,4 @@ export function fetchSystemHealthPageV2(accountId = 1) {
 export function fetchConfigurationPageV2() {
   return getJson<ConfigurationPageV2Response>("/dashboard/v2/configuration-page");
 }
+

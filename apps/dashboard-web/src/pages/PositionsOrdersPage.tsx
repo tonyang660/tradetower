@@ -1,24 +1,11 @@
 import { useSelectedAccount } from "../lib/accountContext";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCcw } from "lucide-react";
 import { buildPositionsOrdersViewModel } from "../lib/positionsOrders";
 import { fetchPositionsOrdersV2 } from "../lib/dashboardV2";
 import { fetchConfigurationBootstrap } from "../lib/api";
 import type { ConfigurationBootstrapResponse } from "../types/configuration";
 import type { PositionsOrdersV2Response } from "../types/positionsOrdersV2";
-
-import {
-  type OpenPositionsResponse,
-  type RecentClosedPositionsResponse,
-  type OpenOrdersResponse,
-  type PositionsOrdersViewModel,
-  type ExecutedOrdersResponse,
-} from "../types/positionsOrders";
-import {
-  mockOpenPositionsResponse,
-  mockRecentClosedPositionsResponse,
-  mockWorkingOrders,
-} from "../mocks/positionsOrdersMock";
 
 import GlassCard from "../components/ui/GlassCard";
 import SectionTitle from "../components/ui/SectionTitle";
@@ -31,12 +18,17 @@ import OrderCycleStatusCard from "../components/positions-orders/OrderCycleStatu
 import ExecutedOrdersPanel from "../components/positions-orders/ExecutedOrdersPanel";
 import PositionEventsPanel from "../components/positions-orders/PositionEventsPanel";
 
+function UnavailablePanel({ label }: { label: string }) {
+  return <GlassCard><div className="text-sm text-amber-100/80">{label} unavailable. Refresh to retry.</div></GlassCard>;
+}
+
 export default function PositionsOrdersPage() {
   const { selectedAccountId } = useSelectedAccount();
-  const [openPayload, setOpenPayload] = useState<OpenPositionsResponse | null>(null);
-  const [recentPayload, setRecentPayload] = useState<RecentClosedPositionsResponse | null>(null);
-  const [executedPayload, setExecutedPayload] = useState<ExecutedOrdersResponse | null>(null);
-  const [ordersPayload, setOrdersPayload] = useState<OpenOrdersResponse | null>(null);
+  // Remount when the account changes, so a prior account is never rendered.
+  return <PositionsOrdersAccountPage key={selectedAccountId} accountId={selectedAccountId} />;
+}
+
+function PositionsOrdersAccountPage({ accountId }: { accountId: number }) {
   const [positionsOrdersV2, setPositionsOrdersV2] = useState<PositionsOrdersV2Response | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -44,106 +36,122 @@ export default function PositionsOrdersPage() {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [configurationBootstrap, setConfigurationBootstrap] = useState<ConfigurationBootstrapResponse | null>(null);
-  const USE_MOCK_POSITIONS = false;
+  const [configurationError, setConfigurationError] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const configRequest = useRef<AbortController | null>(null);
 
-  async function load(showLoading = false, showRefreshing = false) {
+  const load = useCallback(async () => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setRefreshing(true);
+    const timer = window.setTimeout(() => controller.abort(), 35000);
     try {
-      if (showLoading) setLoading(true);
-      if (showRefreshing) setRefreshing(true);
-
-      if (USE_MOCK_POSITIONS) {
-        setOpenPayload(mockOpenPositionsResponse);
-        setRecentPayload(mockRecentClosedPositionsResponse);
-        setOrdersPayload({
-          ok: true,
-          account_id: 1,
-          count: mockWorkingOrders.length,
-          items: mockWorkingOrders,
-        });
-        setError(null);
-        setLastUpdated(new Date());
-        if (showLoading) setLoading(false);
-        if (showRefreshing) setRefreshing(false);
-        return;
+      const result = await fetchPositionsOrdersV2(accountId, 20, 50, 10, controller.signal);
+      if (request.current !== controller || controller.signal.aborted) return;
+      if (result.account_id !== accountId || result.positions_orders_v2_version !== "dp1a_bounded_positions_orders") {
+        throw new Error("Account mismatch or incompatible dashboard API version.");
       }
-
-      const [positionsOrdersRes, configurationRes] = await Promise.all([
-        fetchPositionsOrdersV2(selectedAccountId, 20, 50, 10),
-        fetchConfigurationBootstrap(),
-      ]);
-
-      setPositionsOrdersV2(positionsOrdersRes);
-      setOpenPayload({
-        ok: positionsOrdersRes.services?.open_positions?.ok ?? positionsOrdersRes.partial === false,
-        account_id: positionsOrdersRes.account_id,
-        count: positionsOrdersRes.counts.open_positions,
-        items: positionsOrdersRes.open_positions,
-        positions: positionsOrdersRes.open_positions,
-        account_status: positionsOrdersRes.raw?.open_positions?.account_status,
-        pricing_errors: positionsOrdersRes.raw?.open_positions?.pricing_errors,
-      });
-      setRecentPayload({
-        ok: positionsOrdersRes.services?.recent_positions?.ok ?? positionsOrdersRes.partial === false,
-        account_id: positionsOrdersRes.account_id,
-        count: positionsOrdersRes.counts.recent_closed_positions,
-        items: positionsOrdersRes.recent_closed_positions,
-      });
-      setOrdersPayload({
-        ok: positionsOrdersRes.services?.open_orders?.ok ?? positionsOrdersRes.partial === false,
-        account_id: positionsOrdersRes.account_id,
-        count: positionsOrdersRes.counts.open_orders,
-        items: positionsOrdersRes.open_orders,
-      });
-      setExecutedPayload({
-        ok: positionsOrdersRes.services?.executed_orders?.ok ?? positionsOrdersRes.partial === false,
-        account_id: positionsOrdersRes.account_id,
-        count: positionsOrdersRes.counts.executed_orders,
-        items: positionsOrdersRes.executed_orders,
-      });
-      setConfigurationBootstrap(configurationRes);
-
+      setPositionsOrdersV2(result);
       setError(null);
       setLastUpdated(new Date());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error");
+      if (request.current === controller) {
+        setError(controller.signal.aborted ? "Positions & Orders request timed out." :
+          err instanceof Error ? err.message : "Unknown error");
+      }
     } finally {
-      if (showLoading) setLoading(false);
-      if (showRefreshing) setRefreshing(false);
+      window.clearTimeout(timer);
+      if (request.current === controller) {
+        request.current = null;
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }
+  }, [accountId]);
 
-  useEffect(() => {
-    load(true, false);
+  // Configuration is supplementary; it must never block the positions page.
+  const loadConfiguration = useCallback(async () => {
+    if (configRequest.current) return;
+    const controller = new AbortController();
+    configRequest.current = controller;
+    const timer = window.setTimeout(() => controller.abort(), 15000);
+    try {
+      const result = await fetchConfigurationBootstrap(controller.signal);
+      if (configRequest.current === controller && !controller.signal.aborted) {
+        setConfigurationBootstrap(result);
+        setConfigurationError(false);
+      }
+    } catch {
+      if (configRequest.current === controller) setConfigurationError(true);
+    } finally {
+      window.clearTimeout(timer);
+      if (configRequest.current === controller) configRequest.current = null;
+    }
   }, []);
 
   useEffect(() => {
-    if (!autoRefresh) return;
-    const id = window.setInterval(() => load(false, false), 30000);
-    return () => window.clearInterval(id);
-  }, [autoRefresh]);
+    const initial = window.setTimeout(() => {
+      if (!document.hidden) {
+        void load();
+        void loadConfiguration();
+      }
+    }, 0);
+    return () => {
+      window.clearTimeout(initial);
+      request.current?.abort();
+      request.current = null;
+      configRequest.current?.abort();
+      configRequest.current = null;
+    };
+  }, [load, loadConfiguration]);
 
-  const model: PositionsOrdersViewModel | null = useMemo(() => {
-    if (!openPayload || !recentPayload || !ordersPayload || !executedPayload) return null;
+  const needsInitialSnapshot = positionsOrdersV2 === null;
+  useEffect(() => {
+    // Skip hidden-tab intervals; visibility change starts at most one new request.
+    const onVisibility = () => {
+      if (!document.hidden && (autoRefresh || needsInitialSnapshot)) {
+        void load();
+        void loadConfiguration();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    const pageTimer = autoRefresh ? window.setInterval(() => {
+      if (!document.hidden) void load();
+    }, 30000) : undefined;
+    const configTimer = autoRefresh ? window.setInterval(() => {
+      if (!document.hidden) void loadConfiguration();
+    }, 60000) : undefined;
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (pageTimer !== undefined) window.clearInterval(pageTimer);
+      if (configTimer !== undefined) window.clearInterval(configTimer);
+    };
+  }, [autoRefresh, load, loadConfiguration, needsInitialSnapshot]);
 
-    const openPositions = openPayload.positions ?? openPayload.items ?? [];
-    const recentClosed = recentPayload.items ?? [];
-    const workingOrders = ordersPayload.items ?? [];
-    const executedOrders = executedPayload.items ?? [];
-
-    return buildPositionsOrdersViewModel(openPositions, recentClosed, executedOrders, workingOrders);
-  }, [openPayload, recentPayload, executedPayload, ordersPayload]);
+  const model = useMemo(() => {
+    if (!positionsOrdersV2) return null;
+    return buildPositionsOrdersViewModel(
+      positionsOrdersV2.open_positions, positionsOrdersV2.recent_closed_positions,
+      positionsOrdersV2.executed_orders, positionsOrdersV2.open_orders,
+    );
+  }, [positionsOrdersV2]);
 
   if (loading) {
     return <div className="text-white/70">Loading positions & orders...</div>;
   }
 
-  if (error || !model) {
+  if (!model || !positionsOrdersV2) {
     return (
       <div className="rounded-3xl border border-red-400/20 bg-red-500/10 p-6 text-red-200">
         Failed to load positions & orders. {error}
+        <button className="ml-3 rounded-xl border border-white/15 px-3 py-2" disabled={refreshing}
+          onClick={() => void load()}>{refreshing ? "Retrying..." : "Retry"}</button>
       </div>
     );
   }
+
+  const sourceOk = (name: string) => positionsOrdersV2.services[name]?.ok === true;
 
   return (
     <div className="space-y-6">
@@ -170,7 +178,7 @@ export default function PositionsOrdersPage() {
           <SectionTitle title="Controls" subtitle="Refresh and page behavior" />
           <div className="flex flex-wrap gap-3">
             <button
-              onClick={() => load(false, true)}
+              onClick={() => { void load(); void loadConfiguration(); }}
               disabled={refreshing}
               className="rounded-2xl border border-white/10 bg-white/8 px-4 py-2 text-sm text-white/80 transition hover:bg-white/12 hover:text-white disabled:opacity-50"
             >
@@ -190,15 +198,24 @@ export default function PositionsOrdersPage() {
         </GlassCard>
       </div>
 
-      {positionsOrdersV2?.partial ? (
+      {error && <div className="rounded-3xl border border-amber-400/20 bg-amber-500/10 p-4 text-sm text-amber-100/80">
+        Refresh failed. Showing the last received snapshot, not current live data. {error}
+      </div>}
+      {positionsOrdersV2.partial ? (
         <div className="rounded-3xl border border-amber-400/20 bg-amber-500/10 p-4 text-sm text-amber-100/80">
-          Positions & Orders V2 loaded with partial data. Available panels are still shown; failed sources are logged in the V2 payload.
+          Positions & Orders loaded with partial data. Unavailable sources: {positionsOrdersV2.errors.map(e => e.source ?? "unknown").join(", ")}.
         </div>
       ) : null}
 
-      <PositionAnalyticsStrip analytics={model.analytics} />
+      {sourceOk("open_positions") ? <>
+        <PositionAnalyticsStrip analytics={model.analytics} />
+        <ExposureRibbon analytics={model.analytics} segments={model.exposureSegments} />
+        {positionsOrdersV2.pricing_errors?.length ? <div className="text-xs text-amber-100">
+          Some position prices could not be refreshed ({positionsOrdersV2.pricing_errors.length} pricing errors).
+        </div> : null}
+      </> : <UnavailablePanel label="Exposure and open-position analytics" />}
 
-      <ExposureRibbon analytics={model.analytics} segments={model.exposureSegments} />
+      {configurationError && <div className="text-xs text-amber-100">Order-cycle configuration {configurationBootstrap ? "may be stale" : "is unavailable"}.</div>}
 
       {configurationBootstrap ? (
         <OrderCycleStatusCard
@@ -236,16 +253,17 @@ export default function PositionsOrdersPage() {
         />
       ) : null}
 
-      <OpenPositionsPanel positions={model.openPositions} />
+      {sourceOk("open_positions") ? <OpenPositionsPanel positions={model.openPositions} /> : <UnavailablePanel label="Open positions" />}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(360px,1fr)]">
-        <PositionEventsPanel lifecycles={positionsOrdersV2?.recent_position_lifecycles ?? []} />
-        <WorkingOrdersPanel orders={model.workingOrders} />
+        <PositionEventsPanel accountId={accountId} lifecycles={positionsOrdersV2.recent_position_lifecycles}
+          preview={positionsOrdersV2.lifecycle_preview} unavailable={!sourceOk("recent_position_lifecycles")} />
+        {sourceOk("open_orders") ? <WorkingOrdersPanel orders={model.workingOrders} /> : <UnavailablePanel label="Working orders" />}
       </div>
 
-      <ExecutedOrdersPanel items={model.executedOrders} />
+      {sourceOk("executed_orders") ? <ExecutedOrdersPanel items={model.executedOrders} /> : <UnavailablePanel label="Executed orders" />}
 
-      <RecentClosedPositionsPanel positions={model.recentClosed} />
+      {sourceOk("recent_positions") ? <RecentClosedPositionsPanel positions={model.recentClosed} /> : <UnavailablePanel label="Recent closed positions" />}
     </div>
   );
 }
