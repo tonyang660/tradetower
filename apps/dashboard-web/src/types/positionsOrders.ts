@@ -72,6 +72,7 @@ export type OpenPositionsResponse = {
 
 export type RecentClosedPosition = {
   trade_id: number;
+  account_id?: number;
   symbol: string;
   direction: "long" | "short" | string;
   entry_price?: number | null;
@@ -186,6 +187,8 @@ export type WorkingOrder = {
 
   entry_price?: number | null;
   requested_size?: number | null;
+  filled_size?: number | null;
+  remaining_size?: number | null;
 
   stop_loss?: number | null;
   tp1?: number | null;

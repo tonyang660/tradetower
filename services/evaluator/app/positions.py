@@ -8,6 +8,7 @@ def get_recent_closed_positions(account_id: int, limit: int):
                 """
                 SELECT
                     trade_id,
+                    account_id,
                     symbol,
                     side,
                     entry_price,
@@ -33,6 +34,7 @@ def get_recent_closed_positions(account_id: int, limit: int):
     for row in rows:
         (
             trade_id,
+            account_id_row,
             symbol,
             side,
             entry_price,
@@ -50,6 +52,7 @@ def get_recent_closed_positions(account_id: int, limit: int):
 
         items.append({
             "trade_id": int(trade_id),
+            "account_id": int(account_id_row),
             "symbol": symbol,
             "direction": side,
             "entry_price": float(entry_price) if entry_price is not None else None,
@@ -71,3 +74,4 @@ def get_recent_closed_positions(account_id: int, limit: int):
         "count": len(items),
         "items": items,
     }
+

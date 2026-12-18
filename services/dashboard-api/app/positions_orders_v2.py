@@ -7,8 +7,57 @@ from config import EVALUATOR_BASE_URL
 from http_client import get_json
 from time_utils import iso_now
 
-POSITIONS_ORDERS_V2_VERSION = "dp1a_bounded_positions_orders"
+POSITIONS_ORDERS_V2_VERSION = "dp1a1_account_verified_positions_orders"
 LIFECYCLE_VERSION = "dp1a_bounded_position_lifecycle"
+
+# All five bounded page sources now carry an actual row-level account_id.
+# Never stamp the requested account onto an unverified upstream row.
+PAGE_ITEM_KEYS = {
+    "open_positions": ("positions", "items"),
+    "recent_positions": ("items",),
+    "open_orders": ("items",),
+    "executed_orders": ("items",),
+    "recent_position_lifecycles": ("items",),
+}
+
+
+def _ownership_error(source: str, payload: dict, account_id: int) -> str | None:
+    expected = str(account_id)
+    if str(payload.get("account_id")) != expected:
+        return "upstream_account_mismatch_or_missing"
+    if source in PAGE_ITEM_KEYS:
+        rows = next((payload[key] for key in PAGE_ITEM_KEYS[source] if isinstance(payload.get(key), list)), None)
+        if rows is None:
+            return "upstream_items_missing"
+        if any(not isinstance(row, dict) or str(row.get("account_id")) != expected for row in rows):
+            return "upstream_row_account_mismatch_or_missing"
+        if source == "recent_position_lifecycles":
+            for row in rows:
+                events = row.get("events")
+                if not isinstance(events, list) or any(
+                    not isinstance(event, dict) or event.get("position_id") != row.get("position_id")
+                    for event in events
+                ):
+                    return "upstream_preview_position_mismatch"
+    if source == "open_positions":
+        account_status = payload.get("account_status")
+        if account_status is not None and (
+            not isinstance(account_status, dict) or str(account_status.get("account_id")) != expected
+        ):
+            return "upstream_account_status_mismatch"
+    if source == "position_lifecycle":
+        position = payload.get("position")
+        timeline = payload.get("timeline")
+        if not isinstance(position, dict) or str(position.get("account_id")) != expected:
+            return "upstream_detail_account_mismatch"
+        if position.get("position_id") != payload.get("position_id"):
+            return "upstream_detail_position_mismatch"
+        if not isinstance(timeline, list) or any(
+            not isinstance(event, dict) or event.get("position_id") != position.get("position_id")
+            for event in timeline
+        ):
+            return "upstream_timeline_position_mismatch"
+    return None
 
 
 def _safe_get(source: str, path: str, params: dict[str, Any], timeout: float = 8):
@@ -20,10 +69,10 @@ def _safe_get(source: str, path: str, params: dict[str, Any], timeout: float = 8
         message = str(payload.get("error", "upstream_http_error") if isinstance(payload, dict) else "upstream_http_error")[:256]
     elif not isinstance(payload, dict):
         message = "non_dict_payload"
-    elif payload.get("ok") is False:
+    elif payload.get("ok") is not True:
         message = str(payload.get("error", "upstream_reported_failure"))[:256]
-    elif payload.get("account_id") is not None and str(payload["account_id"]) != str(params["account_id"]):
-        message = "upstream_account_mismatch"
+    elif (ownership_error := _ownership_error(source, payload, params["account_id"])) is not None:
+        message = ownership_error
     elif path.startswith("/positions/lifecycle") and (
         payload.get("position_lifecycle_version") != LIFECYCLE_VERSION
         or str(payload.get("account_id")) != str(params["account_id"])

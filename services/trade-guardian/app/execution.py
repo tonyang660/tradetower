@@ -463,6 +463,23 @@ def apply_execution_report(payload: dict):
         if open_position["tp3_hit"]:
             return {"ok": False, "error": "tp3_already_hit", "execution_id": execution_id}
 
+        if order_id is not None:
+            with get_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT 1 FROM orders
+                        WHERE order_id = %s AND account_id = %s
+                          AND linked_position_id = %s AND symbol = %s
+                          AND role = 'tp3'
+                          AND status IN ('created', 'submitted', 'acknowledged',
+                                         'open', 'partially_filled', 'cancel_pending')
+                        """,
+                        (int(order_id), account_id, open_position["position_id"], symbol),
+                    )
+                    if cur.fetchone() is None:
+                        return {"ok": False, "error": "tp3_order_ownership_or_state_mismatch"}
+
         execution_id = insert_execution_report(
             account_id=account_id,
             order_id=order_id,
@@ -500,7 +517,10 @@ def apply_execution_report(payload: dict):
         apply_exit_balance_update(account_id, released_margin, realized_pnl, fee_paid)
 
         if order_id is not None:
-            apply_order_fill(
+            # TP3 consumes the whole remaining position by policy. Use the same
+            # terminal-order normalization as a full stop-loss close; an old
+            # requested-size rounding remainder must not leave an active order.
+            finalize_position_closing_order(
                 order_id=int(order_id),
                 fill_size=close_size,
                 fill_price=fill_price,
@@ -696,3 +716,4 @@ def apply_execution_report(payload: dict):
         return {"ok": True, "action": action, "execution_id": execution_id, "trade_id": trade_id, "realized_pnl": realized_pnl, "remaining_size": new_remaining, "order_role": order_role}
 
     return {"ok": False, "error": "unhandled_execution_case"}
+

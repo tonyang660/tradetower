@@ -3,7 +3,7 @@ import SectionTitle from "../ui/SectionTitle";
 import type { WorkingOrder } from "../../types/positionsOrders";
 
 function statusTone(status: string) {
-  if (status === "PENDING_ENTRY" || status === "RESTING") {
+  if (status === "PENDING_ENTRY" || status === "RESTING" || status === "PARTIALLY_FILLED" || status === "CANCEL_PENDING") {
     return "bg-amber-500/12 text-amber-200";
   }
   if (status === "CANCELLED") {
@@ -26,7 +26,8 @@ function roleTone(role?: string) {
 }
 
 function numberText(value: number | null | undefined, digits = 8) {
-  if (value == null) return "-";
+  if (value == null || !Number.isFinite(value)) return "-";
+  if (value !== 0 && Math.abs(value) < 10 ** -digits) return value.toExponential(3);
   return value.toLocaleString(undefined, {
     minimumFractionDigits: 0,
     maximumFractionDigits: digits,
@@ -55,6 +56,7 @@ export default function WorkingOrdersPanel({
             >
               <div>
                 <div className="font-semibold text-white text-sm">{order.symbol}</div>
+                <div className="mt-1 text-[10px] text-white/40">Order #{order.order_id} · Account #{order.account_id ?? "—"}</div>
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   <span
                     className={`inline-flex rounded-full px-2 py-0.5 text-[10px] uppercase tracking-wide ${
@@ -85,8 +87,10 @@ export default function WorkingOrdersPanel({
               </div>
 
               <div>
-                <div className="text-white/40">Size</div>
+                <div className="text-white/40">Requested</div>
                 <div className="mt-0.5 font-medium text-white">{numberText(order.requested_size)}</div>
+                <div className="mt-1 text-[10px] text-white/55">Filled {numberText(order.filled_size)}</div>
+                <div className="text-[10px] text-white/55">Remaining {numberText(order.remaining_size)}</div>
               </div>
 
               <div>
@@ -94,25 +98,25 @@ export default function WorkingOrdersPanel({
                 <div className="mt-0.5 flex flex-wrap gap-1">
                   {order.stop_loss != null ? (
                     <span className="whitespace-nowrap rounded-full border border-rose-400/15 bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-200">
-                      SL {numberText(order.stop_loss, 4)}
+                      SL {numberText(order.stop_loss, 8)}
                     </span>
                   ) : null}
 
                   {order.tp1 != null ? (
                     <span className="whitespace-nowrap rounded-full border border-emerald-400/15 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200">
-                      TP1 {numberText(order.tp1, 4)}
+                      TP1 {numberText(order.tp1, 8)}
                     </span>
                   ) : null}
 
                   {order.tp2 != null ? (
                     <span className="whitespace-nowrap rounded-full border border-emerald-400/15 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200">
-                      TP2 {numberText(order.tp2, 4)}
+                      TP2 {numberText(order.tp2, 8)}
                     </span>
                   ) : null}
 
                   {order.tp3 != null ? (
                     <span className="whitespace-nowrap rounded-full border border-emerald-400/15 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200">
-                      TP3 {numberText(order.tp3, 4)}
+                      TP3 {numberText(order.tp3, 8)}
                     </span>
                   ) : null}
                 </div>

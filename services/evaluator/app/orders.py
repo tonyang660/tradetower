@@ -44,7 +44,7 @@ def get_executed_orders(account_id: int, limit: int):
                             ELSE 'unknown'
                         END
                     ) AS order_type,
-                    o.linked_position_id,
+                    p.position_id AS linked_position_id,
                     CASE
                         WHEN ge.details_json ? 'realized_pnl'
                         THEN (ge.details_json->>'realized_pnl')::numeric
@@ -53,6 +53,10 @@ def get_executed_orders(account_id: int, limit: int):
                 FROM execution_reports er
                 LEFT JOIN orders o
                     ON o.order_id = er.order_id
+                   AND o.account_id = er.account_id
+                LEFT JOIN positions p
+                    ON p.position_id = o.linked_position_id
+                   AND p.account_id = er.account_id
                 LEFT JOIN guardian_events ge
                     ON ge.account_id = er.account_id
                    AND (ge.details_json->>'execution_id') ~ '^[0-9]+$'
@@ -110,3 +114,4 @@ def get_executed_orders(account_id: int, limit: int):
         "count": len(items),
         "items": items,
     }
+

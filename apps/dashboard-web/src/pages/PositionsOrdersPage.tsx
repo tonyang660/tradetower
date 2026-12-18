@@ -23,12 +23,14 @@ function UnavailablePanel({ label }: { label: string }) {
 }
 
 export default function PositionsOrdersPage() {
-  const { selectedAccountId } = useSelectedAccount();
+  const { selectedAccountId, selectedAccount } = useSelectedAccount();
   // Remount when the account changes, so a prior account is never rendered.
-  return <PositionsOrdersAccountPage key={selectedAccountId} accountId={selectedAccountId} />;
+  return <PositionsOrdersAccountPage key={selectedAccountId} accountId={selectedAccountId}
+    accountName={selectedAccount?.account_name} />;
 }
 
-function PositionsOrdersAccountPage({ accountId }: { accountId: number }) {
+function PositionsOrdersAccountPage({ accountId, accountName }: { accountId: number; accountName?: string }) {
+  const accountLabel = `Account #${accountId}${accountName ? ` · ${accountName}` : ""}`;
   const [positionsOrdersV2, setPositionsOrdersV2] = useState<PositionsOrdersV2Response | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -49,8 +51,14 @@ function PositionsOrdersAccountPage({ accountId }: { accountId: number }) {
     try {
       const result = await fetchPositionsOrdersV2(accountId, 20, 50, 10, controller.signal);
       if (request.current !== controller || controller.signal.aborted) return;
-      if (result.account_id !== accountId || result.positions_orders_v2_version !== "dp1a_bounded_positions_orders") {
+      if (result.account_id !== accountId || result.positions_orders_v2_version !== "dp1a1_account_verified_positions_orders") {
         throw new Error("Account mismatch or incompatible dashboard API version.");
+      }
+      const rowGroups = [result.open_positions, result.recent_closed_positions,
+        result.open_orders, result.executed_orders, result.recent_position_lifecycles];
+      if (rowGroups.some(rows => !Array.isArray(rows) ||
+        rows.some(row => Number(row.account_id) !== accountId))) {
+        throw new Error("Account verification failed. Mismatched or missing row ownership; response rejected.");
       }
       setPositionsOrdersV2(result);
       setError(null);
@@ -138,13 +146,13 @@ function PositionsOrdersAccountPage({ accountId }: { accountId: number }) {
   }, [positionsOrdersV2]);
 
   if (loading) {
-    return <div className="text-white/70">Loading positions & orders...</div>;
+    return <div className="text-white/70">Loading positions & orders for {accountLabel}...</div>;
   }
 
   if (!model || !positionsOrdersV2) {
     return (
       <div className="rounded-3xl border border-red-400/20 bg-red-500/10 p-6 text-red-200">
-        Failed to load positions & orders. {error}
+        Failed to load positions & orders for {accountLabel}. {error}
         <button className="ml-3 rounded-xl border border-white/15 px-3 py-2" disabled={refreshing}
           onClick={() => void load()}>{refreshing ? "Retrying..." : "Retry"}</button>
       </div>
@@ -164,7 +172,7 @@ function PositionsOrdersAccountPage({ accountId }: { accountId: number }) {
                 Positions & Orders
               </div>
               <div className="mt-2 text-sm text-white/45">
-                Portfolio pressure, live exposure, execution state, and recent trade outcomes.
+                {accountLabel} · Portfolio, live exposure, execution state, and recent trade outcomes.
               </div>
             </div>
 
@@ -203,7 +211,7 @@ function PositionsOrdersAccountPage({ accountId }: { accountId: number }) {
       </div>}
       {positionsOrdersV2.partial ? (
         <div className="rounded-3xl border border-amber-400/20 bg-amber-500/10 p-4 text-sm text-amber-100/80">
-          Positions & Orders loaded with partial data. Unavailable sources: {positionsOrdersV2.errors.map(e => e.source ?? "unknown").join(", ")}.
+          Positions & Orders loaded with partial data. Unavailable sources: {positionsOrdersV2.errors.map(e => `${e.source ?? "unknown"}: ${typeof e.error === "string" ? e.error : "unavailable"}`).join("; ")}.
         </div>
       ) : null}
 

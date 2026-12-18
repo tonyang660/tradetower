@@ -11,8 +11,8 @@ if (!BASE_URL) {
   throw new Error("VITE_DASHBOARD_API_BASE_URL is not defined");
 }
 
-async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`, { signal });
+async function getJson<T>(path: string, signal?: AbortSignal, cache?: RequestCache): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`, { signal, cache });
   const text = await res.text();
 
   if (!res.ok) {
@@ -36,19 +36,19 @@ export function fetchDashboardV2Live(accountId = 1, limit = 50) {
 
 export function fetchPositionsOrdersV2(accountId = 1, recentLimit = 20, executedLimit = 50, lifecycleLimit = 10, signal?: AbortSignal) {
   return getJson<PositionsOrdersV2Response>(
-    `/dashboard/v2/positions-orders?account_id=${accountId}&recent_limit=${recentLimit}&executed_limit=${executedLimit}&lifecycle_limit=${lifecycleLimit}`, signal
+    `/dashboard/v2/positions-orders?account_id=${accountId}&recent_limit=${recentLimit}&executed_limit=${executedLimit}&lifecycle_limit=${lifecycleLimit}`, signal, "no-store"
   );
 }
 
 export function fetchPositionLifecycleV2(accountId = 1, positionId: number, limit = 50, offset = 0, signal?: AbortSignal) {
   return getJson<PositionLifecycleV2Response>(
-    `/dashboard/v2/positions-orders/lifecycle?account_id=${accountId}&position_id=${positionId}&limit=${limit}&offset=${offset}`, signal
+    `/dashboard/v2/positions-orders/lifecycle?account_id=${accountId}&position_id=${positionId}&limit=${limit}&offset=${offset}`, signal, "no-store"
   );
 }
 
 export function fetchPositionLifecycleEventV2(accountId: number, positionId: number, source: LifecycleEventSource, eventId: string, signal?: AbortSignal) {
   return getJson<PositionLifecycleEventV2Response>(
-    `/dashboard/v2/positions-orders/lifecycle/event?account_id=${accountId}&position_id=${positionId}&source=${encodeURIComponent(source)}&event_id=${encodeURIComponent(eventId)}`, signal
+    `/dashboard/v2/positions-orders/lifecycle/event?account_id=${accountId}&position_id=${positionId}&source=${encodeURIComponent(source)}&event_id=${encodeURIComponent(eventId)}`, signal, "no-store"
   );
 }
 

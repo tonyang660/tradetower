@@ -79,10 +79,11 @@ def _position(row: tuple) -> dict[str, Any]:
         "position_id": int(row[0]), "symbol": row[1], "side": row[2],
         "status": row[3], "opened_at": _iso(row[4]), "closed_at": _iso(row[5]),
         "tp1_hit": bool(row[6]), "tp2_hit": bool(row[7]), "tp3_hit": bool(row[8]),
+        "account_id": int(row[9]),
     }
 
 
-POSITION_COLUMNS = "position_id, symbol, side, status, opened_at, closed_at, tp1_hit, tp2_hit, tp3_hit"
+POSITION_COLUMNS = "position_id, symbol, side, status, opened_at, closed_at, tp1_hit, tp2_hit, tp3_hit, account_id"
 
 
 def build_recent_position_lifecycles(account_id: int, limit: int = 10) -> dict[str, Any]:

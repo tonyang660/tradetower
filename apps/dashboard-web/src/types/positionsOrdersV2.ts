@@ -28,6 +28,7 @@ export type PositionLifecycleEvent = {
 
 export type LifecyclePosition = {
   position_id: number;
+  account_id: number;
   symbol: string;
   side: string;
   status: string;
