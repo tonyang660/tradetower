@@ -29,28 +29,32 @@ export default function DrawdownPanel({
 }) {
   const hasData = items.length > 0 && hasMeaningfulSeries(items, "drawdown_value");
 
+  const series = items.map(item => ({ ...item, epoch: Date.parse(item.recorded_at) }));
+
   return (
     <ChartCard
       title="Drawdown Curve"
-      subtitle="Underwater path from peak equity"
-      right={hasData ? `Points ${items.length}` : "Flat / no drawdown yet"}
+      subtitle="Underwater path from the peak within this window"
+      right={hasData ? `Points ${items.length}` : items.length ? "Flat / no drawdown yet" : "No snapshots"}
     >
       {!hasData ? (
         <div className="flex h-[280px] items-center justify-center rounded-2xl border border-white/8 bg-white/5">
           <div className="text-center">
             <div className="text-sm font-medium text-white/70">No drawdown recorded</div>
             <div className="mt-2 text-sm text-white/45">
-              Equity has not fallen below a prior peak yet.
+              {items.length ? "Equity has not fallen below a prior peak in this window." : "No recorded equity snapshots in this window."}
             </div>
           </div>
         </div>
       ) : (
         <div className="h-[280px]">
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={items}>
+            <AreaChart data={series}>
               <CartesianGrid stroke="rgba(255,255,255,0.07)" vertical={false} />
               <XAxis
-                dataKey="recorded_at"
+                dataKey="epoch"
+                type="number"
+                domain={["dataMin", "dataMax"]}
                 tickFormatter={(v) => new Date(v).toLocaleDateString()}
                 tick={{ fill: "rgba(255,255,255,0.45)", fontSize: 12 }}
               />
@@ -65,7 +69,8 @@ export default function DrawdownPanel({
                 }}
               />
               <Area
-                type="monotone"
+                type="linear"
+                isAnimationActive={false}
                 dataKey="drawdown_value"
                 stroke="rgba(244,114,182,0.95)"
                 fill="rgba(244,114,182,0.18)"

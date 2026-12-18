@@ -6,7 +6,7 @@ from urllib.parse import parse_qs
 from strategy_analytics_page_v2 import STRATEGY_ANALYTICS_PAGE_V2_VERSION, get_strategy_analytics_page_v2
 
 STRATEGY_ANALYTICS_PAGE_V2_ROUTES = {"/dashboard/v2/strategy-analytics-page"}
-# Evaluator remains single-threaded in DP1B. Do not queue duplicate expensive reads.
+# DP1C Evaluator shares one heavy analytics lane. Do not queue duplicate page reads.
 _strategy_slot = BoundedSemaphore(1)
 
 
@@ -31,7 +31,8 @@ def handle_strategy_analytics_page_v2_get(handler, parsed) -> bool:
         return True
     try:
         result = get_strategy_analytics_page_v2(account_id, limit, cycle_limit)
-        handler._send_json(result, status=200 if any(result["sections"].values()) else 503)
+        upstream_busy = any(e.get("status_code") == 429 for e in result["errors"])
+        handler._send_json(result, status=200 if any(result["sections"].values()) else (429 if upstream_busy else 503))
     finally:
         _strategy_slot.release()
     return True

@@ -9,14 +9,16 @@ import {
 } from "recharts";
 import type { EquityPoint } from "../../types/performance";
 import ChartCard from "./ChartCard";
-import { money, hasMeaningfulSeries } from "../../lib/performance";
+import { money } from "../../lib/performance";
 
 export default function EquityCurvePanel({
   items,
 }: {
   items: EquityPoint[];
 }) {
-  const hasData = items.length > 0 && hasMeaningfulSeries(items, "equity");
+  const hasData = items.length > 0;
+
+  const series = items.map(item => ({ ...item, epoch: Date.parse(item.recorded_at) }));
 
   return (
     <ChartCard
@@ -31,10 +33,12 @@ export default function EquityCurvePanel({
       ) : (
         <div className="h-[280px]">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={items}>
+            <LineChart data={series}>
               <CartesianGrid stroke="rgba(255,255,255,0.07)" vertical={false} />
               <XAxis
-                dataKey="recorded_at"
+                dataKey="epoch"
+                type="number"
+                domain={["dataMin", "dataMax"]}
                 tickFormatter={(v) => new Date(v).toLocaleDateString()}
                 tick={{ fill: "rgba(255,255,255,0.45)", fontSize: 12 }}
               />
@@ -57,7 +61,8 @@ export default function EquityCurvePanel({
                   borderRadius: "16px",
                 }}
               />
-              <Line type="monotone" dataKey="equity" stroke="rgba(168,85,247,0.95)" strokeWidth={2.5} dot={false} />
+              <Line type="linear"
+                isAnimationActive={false} dataKey="equity" stroke="rgba(168,85,247,0.95)" strokeWidth={2.5} dot={items.length === 1} />
             </LineChart>
           </ResponsiveContainer>
         </div>

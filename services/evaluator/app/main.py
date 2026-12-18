@@ -1,4 +1,7 @@
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
+import psycopg
+from analytics_read_budget import AnalyticsBudgetExceeded, strategy_read_budget
+from request_lanes import BoundedEvaluatorServer, read_lane, ingest_lane, serial_ingest, lane_status, guardian_refresh_lane
 from urllib.parse import urlparse, parse_qs
 import json
 
@@ -50,24 +53,46 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            if status == 429:
+                self.send_header("Retry-After", "3")
             self.end_headers()
             self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
             # Client navigated away or timed out; do not retry a disconnected response.
             self.close_connection = True
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        path = parsed.path
+        if path == "/health":
+            self._send_json({"ok": True, "service": SERVICE_NAME,
+                             "timestamp": iso_now(), "request_lanes": lane_status()})
+            return
+        with read_lane(path) as admitted:
+            if not admitted:
+                self._send_json({"ok": False, "error": "evaluator_read_busy"}, status=429)
+                return
+            try:
+                refresh = path == "/overview" or (path == "/positions/open" and
+                    parse_qs(parsed.query).get("refresh", ["true"])[0].lower() == "true")
+                with guardian_refresh_lane(refresh) as refresh_admitted:
+                    if not refresh_admitted:
+                        self._send_json({"ok": False, "error": "evaluator_mark_to_market_busy"}, status=429)
+                        return
+                    with strategy_read_budget(25):
+                        self._handle_get()
+            except (AnalyticsBudgetExceeded, psycopg.errors.QueryCanceled):
+                self._send_json({"ok": False, "error": "evaluator_read_timeout"}, status=503)
+            except psycopg.Error:
+                self.log_error("Evaluator read failed")
+                self._send_json({"ok": False, "error": "evaluator_database_read_failed"}, status=503)
+            except (ValueError, TypeError):
+                self._send_json({"ok": False, "error": "invalid_read_parameters"}, status=400)
+
+    def _handle_get(self):
+        parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
 
-        if parsed.path == "/health":
-            self._send_json({
-                "ok": True,
-                "service": SERVICE_NAME,
-                "timestamp": iso_now(),
-            })
-            return
-        
         if handle_position_lifecycle_get(self, parsed): return
         if handle_tp_leg_analytics_get(self, parsed): return
         if handle_stop_management_analytics_get(self, parsed): return
@@ -255,6 +280,13 @@ class Handler(BaseHTTPRequestHandler):
         }, status=404)
 
     def do_POST(self):
+        with ingest_lane() as admitted:
+            if not admitted:
+                self._send_json({"ok": False, "error": "evaluator_ingestion_busy"}, status=503)
+                return
+            self._handle_post()
+
+    def _handle_post(self):
         try:
             content_length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(content_length)
@@ -267,54 +299,55 @@ class Handler(BaseHTTPRequestHandler):
             }, status=400)
             return
 
-        if self.path == "/ingest/cycle-summary":
-            try:
-                result = ingest_cycle_summary(payload)
-                self._send_json(result)
-                return
-            except Exception as e:
-                self._send_json({
-                    "ok": False,
-                    "error": "cycle_ingest_failed",
-                    "details": str(e),
-                }, status=500)
-                return
+        with serial_ingest():
+            if self.path == "/ingest/cycle-summary":
+                try:
+                    result = ingest_cycle_summary(payload)
+                    self._send_json(result)
+                    return
+                except Exception as e:
+                    self._send_json({
+                        "ok": False,
+                        "error": "cycle_ingest_failed",
+                        "details": str(e),
+                    }, status=500)
+                    return
 
-        if self.path == "/ingest/equity-snapshot":
-            try:
-                result = ingest_equity_snapshot(payload)
-                self._send_json(result)
-                return
-            except Exception as e:
-                self._send_json({
-                    "ok": False,
-                    "error": "equity_ingest_failed",
-                    "details": str(e),
-                }, status=500)
-                return
+            if self.path == "/ingest/equity-snapshot":
+                try:
+                    result = ingest_equity_snapshot(payload)
+                    self._send_json(result)
+                    return
+                except Exception as e:
+                    self._send_json({
+                        "ok": False,
+                        "error": "equity_ingest_failed",
+                        "details": str(e),
+                    }, status=500)
+                    return
 
-        if self.path == "/ingest/pending-entry-event":
-            try:
-                result = apply_pending_entry_event(payload)
-                self._send_json(result, status=200 if result.get("ok") else 400)
-                return
-            except Exception as e:
-                self._send_json({
-                    "ok": False,
-                    "error": "pending_entry_event_ingest_failed",
-                    "details": str(e),
-                }, status=500)
-                return
+            if self.path == "/ingest/pending-entry-event":
+                try:
+                    result = apply_pending_entry_event(payload)
+                    self._send_json(result, status=200 if result.get("ok") else 400)
+                    return
+                except Exception as e:
+                    self._send_json({
+                        "ok": False,
+                        "error": "pending_entry_event_ingest_failed",
+                        "details": str(e),
+                    }, status=500)
+                    return
 
-        self._send_json({
-            "ok": False,
-            "error": "not_found",
-            "path": self.path,
-        }, status=404)
+            self._send_json({
+                "ok": False,
+                "error": "not_found",
+                "path": self.path,
+            }, status=404)
 
 
 if __name__ == "__main__":
-    server = HTTPServer(("0.0.0.0", PORT), Handler)
+    server = BoundedEvaluatorServer(("0.0.0.0", PORT), Handler)
     print(f"{SERVICE_NAME} listening on {PORT}")
     server.serve_forever()
 

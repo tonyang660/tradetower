@@ -1,6 +1,6 @@
 import type { SystemHealthPageV2Response, ConfigurationPageV2Response } from "../types/systemConfigurationV2";
 import type { StrategyAnalyticsPageV2Response } from "../types/strategyAnalyticsV2";
-import type { PerformancePageV2Response } from "../types/performanceV2";
+import type { PerformancePageV2Response, PerformanceRangeDays } from "../types/performanceV2";
 import type { PositionsOrdersV2Response, PositionLifecycleV2Response, PositionLifecycleEventV2Response, LifecycleEventSource } from "../types/positionsOrdersV2";
 import type { DashboardV2Overview } from "../types/dashboardV2";
 import type { DashboardV2LiveResponse } from "../types/dashboardLiveV2";
@@ -52,9 +52,9 @@ export function fetchPositionLifecycleEventV2(accountId: number, positionId: num
   );
 }
 
-export function fetchPerformancePageV2(accountId = 1, limit = 500, equityLimit = 10000) {
+export function fetchPerformancePageV2(accountId = 1, limit = 500, equityLimit = 600, rangeDays: PerformanceRangeDays = 30, signal?: AbortSignal) {
   return getJson<PerformancePageV2Response>(
-    `/dashboard/v2/performance-page?account_id=${accountId}&limit=${limit}&equity_limit=${equityLimit}`
+    `/dashboard/v2/performance-page?account_id=${accountId}&limit=${limit}&equity_limit=${equityLimit}&range_days=${rangeDays}`, signal, "no-store"
   );
 }
 

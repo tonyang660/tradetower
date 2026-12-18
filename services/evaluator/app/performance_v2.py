@@ -1,12 +1,23 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from functools import lru_cache
 from typing import Any
 
 from db import get_conn
 from analytics_read_budget import prepare_analytics_read
 
-PERFORMANCE_V2_VERSION = "hotfix20_performance_v2_net_realized_pnl_fee_convention"
+from performance_equity_window import read_equity_window, DEFAULT_EQUITY_POINTS, DEFAULT_RANGE_DAYS
+
+PERFORMANCE_V2_VERSION = "dp1c_bounded_performance_sections"
+DEFAULT_POSITION_LIMIT = 500
+MAX_POSITION_LIMIT = 2000
+
+def bounded_position_limit(limit: int | None) -> int:
+    limit = DEFAULT_POSITION_LIMIT if limit is None else limit
+    if not 1 <= limit <= MAX_POSITION_LIMIT:
+        raise ValueError("invalid_position_limit")
+    return limit
 
 
 PNL_CONVENTION = {
@@ -71,7 +82,7 @@ def fetch_positions(account_id: int, limit: int | None = None) -> list[dict[str,
             status
         FROM positions
         WHERE account_id = %s
-        ORDER BY COALESCE(closed_at, opened_at) DESC
+        ORDER BY COALESCE(closed_at, opened_at) DESC NULLS LAST, position_id DESC
     """
     params: list[Any] = [account_id]
     if limit is not None:
@@ -111,74 +122,62 @@ def fetch_positions(account_id: int, limit: int | None = None) -> list[dict[str,
     return items
 
 
+# Only events used by the existing position reconstruction are transferred.
+# Do not cap realizations per position: that would silently lose PnL.
+PERFORMANCE_EVENT_TYPES = (
+    "POSITION_OPENED", "POSITION_CLOSED",
+    "TP1_HIT", "TP1_FILLED", "TAKE_PROFIT_1", "TAKE_PROFIT_1_FILLED",
+    "TP2_HIT", "TP2_FILLED", "TAKE_PROFIT_2", "TAKE_PROFIT_2_FILLED",
+    "TP3_HIT", "TP3_FILLED", "TAKE_PROFIT_3", "TAKE_PROFIT_3_FILLED",
+    "STOP_FILLED", "SL2_FILLED", "STOP_LOSS_HIT", "STOP_LOSS_FILLED",
+    "STOP_LOSS_EXECUTED", "SL_HIT", "SL_FILLED",
+)
+
 def fetch_position_events(account_id: int, position_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
     if not position_ids:
         return {}
-
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            prepare_analytics_read(cur)
-            cur.execute(
-                """
-                SELECT
-                    position_event_id,
-                    position_id,
-                    event_type,
-                    event_timestamp,
-                    price,
-                    size_before,
-                    size_delta,
-                    size_after,
-                    details_json
-                FROM position_events
-                WHERE account_id = %s
-                  AND position_id = ANY(%s)
-                ORDER BY event_timestamp ASC, position_event_id ASC
-                """,
-                (account_id, position_ids),
-            )
-            rows = cur.fetchall()
-
-    grouped: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    for row in rows:
-        event = {
-            "position_event_id": int(row[0]),
-            "position_id": int(row[1]),
-            "event_type": row[2],
-            "event_timestamp": _iso(row[3]),
-            "price": _to_float(row[4], None),
-            "size_before": _to_float(row[5], None),
-            "size_delta": _to_float(row[6], None),
-            "size_after": _to_float(row[7], None),
-            "details": row[8] or {},
-        }
-        grouped[int(event["position_id"])].append(event)
-
+    with get_conn() as conn, conn.cursor() as cur:
+        prepare_analytics_read(cur)
+        cur.execute("""
+            SELECT position_id, event_type,
+                   jsonb_build_object('realized_pnl', details_json->'realized_pnl',
+                                      'fee_paid', details_json->'fee_paid',
+                                      'slippage_bps', details_json->'slippage_bps',
+                                      'close_reason', details_json->'close_reason')
+            FROM position_events
+            WHERE account_id = %s AND position_id = ANY(%s)
+              AND upper(event_type) = ANY(%s)
+            ORDER BY event_timestamp ASC, position_event_id ASC
+        """, (account_id, position_ids, list(PERFORMANCE_EVENT_TYPES)))
+        rows = cur.fetchall()
+    grouped = defaultdict(list)
+    for position_id, event_type, details in rows:
+        grouped[int(position_id)].append({"position_id": int(position_id),
+                                         "event_type": event_type, "details": details or {}})
     return grouped
 
-
+@lru_cache(maxsize=1)
+def _has_execution_details_json() -> bool:
+    # Schema capability is static for a deployed Evaluator; reset on restart.
+    with get_conn() as conn, conn.cursor() as cur:
+        prepare_analytics_read(cur)
+        cur.execute("""
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'execution_reports'
+                  AND column_name = 'details_json'
+            )
+        """)
+        return bool(cur.fetchone()[0])
 
 def fetch_execution_costs(account_id: int, position_ids: list[int]) -> dict[int, dict[str, Any]]:
     # Fetch actual execution costs per position without double-counting executions.
     if not position_ids:
         return {}
 
+    has_execution_details_json = _has_execution_details_json()
     with get_conn() as conn:
         with conn.cursor() as cur:
-            prepare_analytics_read(cur)
-            cur.execute(
-                """
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM information_schema.columns
-                    WHERE table_schema = 'public'
-                      AND table_name = 'execution_reports'
-                      AND column_name = 'details_json'
-                )
-                """
-            )
-            has_execution_details_json = bool(cur.fetchone()[0])
-
             if has_execution_details_json:
                 position_id_texts = [str(position_id) for position_id in position_ids]
                 prepare_analytics_read(cur)
@@ -249,6 +248,7 @@ def fetch_execution_costs(account_id: int, position_ids: list[int]) -> dict[int,
 def fetch_latest_equity(account_id: int) -> dict[str, Any] | None:
     with get_conn() as conn:
         with conn.cursor() as cur:
+            prepare_analytics_read(cur)
             cur.execute(
                 """
                 SELECT
@@ -264,7 +264,7 @@ def fetch_latest_equity(account_id: int) -> dict[str, Any] | None:
                     weekly_kill_switch
                 FROM evaluator_equity_history
                 WHERE account_id = %s
-                ORDER BY recorded_at DESC
+                ORDER BY recorded_at DESC, id DESC
                 LIMIT 1
                 """,
                 (account_id,),
@@ -292,37 +292,6 @@ def fetch_latest_equity(account_id: int) -> dict[str, Any] | None:
         "daily_kill_switch": bool(row[8]),
         "weekly_kill_switch": bool(row[9]),
     }
-
-
-def fetch_equity_series(account_id: int, limit: int = 10000) -> list[dict[str, Any]]:
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT recorded_at, equity, realized_pnl, unrealized_pnl, fees_paid_total
-                FROM evaluator_equity_history
-                WHERE account_id = %s
-                ORDER BY recorded_at ASC
-                LIMIT %s
-                """,
-                (account_id, limit),
-            )
-            rows = cur.fetchall()
-
-    items = []
-    for row in rows:
-        gross_realized_pnl = _to_float(row[2])
-        fees_paid_total = _to_float(row[4])
-        items.append({
-            "recorded_at": _iso(row[0]),
-            "equity": _to_float(row[1]),
-            "realized_pnl": gross_realized_pnl,
-            "gross_realized_pnl": gross_realized_pnl,
-            "net_realized_pnl": gross_realized_pnl - fees_paid_total,
-            "unrealized_pnl": _to_float(row[3]),
-            "fees_paid_total": fees_paid_total,
-        })
-    return items
 
 
 def _event_type_level(event_type: str) -> str | None:
@@ -462,7 +431,11 @@ def build_position_performance_item(
     }
 
 def build_position_performance(account_id: int, limit: int | None = None) -> dict[str, Any]:
-    positions = fetch_positions(account_id, limit)
+    limit = bounded_position_limit(limit)
+    fetched = fetch_positions(account_id, limit + 1)
+    positions = fetched[:limit]
+    if any(p.get("account_id") != account_id for p in positions):
+        raise RuntimeError("position_account_mismatch")
     position_ids = [int(position["position_id"]) for position in positions]
     events_by_position = fetch_position_events(account_id, position_ids)
     costs_by_position = fetch_execution_costs(account_id, position_ids)
@@ -482,6 +455,15 @@ def build_position_performance(account_id: int, limit: int | None = None) -> dic
         "account_id": account_id,
         "count": len(items),
         "items": items,
+        "sample": {
+            "limit": limit, "count": len(items), "truncated": len(fetched) > limit,
+            "closed_count": sum(p["status"] == "closed" for p in items),
+            "first_position_at": min((p.get("closed_at") or p.get("opened_at") for p in items
+                                      if p.get("closed_at") or p.get("opened_at")), default=None),
+            "last_position_at": max((p.get("closed_at") or p.get("opened_at") for p in items
+                                     if p.get("closed_at") or p.get("opened_at")), default=None),
+            "scope": "recent_positions",
+        },
     }
 
 
@@ -620,46 +602,9 @@ def build_cost_breakdown(items: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 
-def build_equity_drawdown_v2(account_id: int, limit: int = 10000) -> dict[str, Any]:
-    series = fetch_equity_series(account_id, limit)
-    peak = None
-    max_drawdown_value = 0.0
-    max_drawdown_pct = 0.0
-    items = []
-
-    for row in series:
-        equity = _to_float(row.get("equity"))
-        if peak is None or equity > peak:
-            peak = equity
-
-        drawdown_value = max(0.0, peak - equity) if peak is not None else 0.0
-        drawdown_pct = (drawdown_value / peak * 100.0) if peak and peak > 0 else 0.0
-        max_drawdown_value = max(max_drawdown_value, drawdown_value)
-        max_drawdown_pct = max(max_drawdown_pct, drawdown_pct)
-
-        items.append({
-            **row,
-            "peak_equity": round(peak, 8) if peak is not None else None,
-            "drawdown_value": round(drawdown_value, 8),
-            "drawdown_pct": round(drawdown_pct, 4),
-        })
-
-    start_equity = _to_float(series[0]["equity"]) if series else None
-    end_equity = _to_float(series[-1]["equity"]) if series else None
-    equity_change_pct = ((end_equity - start_equity) / start_equity * 100.0) if start_equity and end_equity is not None else 0.0
-
-    return {
-        "count": len(items),
-        "items": items,
-        "summary": {
-            "start_equity": round(start_equity, 8) if start_equity is not None else None,
-            "end_equity": round(end_equity, 8) if end_equity is not None else None,
-            "equity_change_pct": round(equity_change_pct, 4),
-            "max_drawdown_value": round(max_drawdown_value, 8),
-            "max_drawdown_pct": round(max_drawdown_pct, 4),
-        },
-    }
-
+def build_equity_drawdown_v2(account_id: int, limit: int = DEFAULT_EQUITY_POINTS,
+                             range_days: int = DEFAULT_RANGE_DAYS) -> dict[str, Any]:
+    return read_equity_window(account_id, limit, range_days)
 
 
 def _parse_dt(value: Any):
@@ -850,106 +795,102 @@ def build_time_analytics_v2(items: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def get_performance_v2(account_id: int, limit: int | None = None, equity_limit: int = 10000) -> dict[str, Any]:
-    position_payload = build_position_performance(account_id, limit)
-    items = position_payload["items"]
-    latest_equity = fetch_latest_equity(account_id)
-    equity = build_equity_drawdown_v2(account_id, equity_limit)
-
-    position_summary = summarize_position_performance(items)
-
-    # Align Performance V2 with the account/equity convention used by Overview.
-    #
-    # In the live paper account, evaluator_equity_history.realized_pnl is the
-    # canonical realized PnL shown by Overview. Treat it as net realized PnL for
-    # the Performance page, and derive gross as net + fees.
-    #
-    # This avoids subtracting fees a second time from event-level realized_pnl
-    # and also makes the fee total match the account/equity snapshot instead of
-    # relying on partial reconstruction from position_events.
-    if isinstance(latest_equity, dict):
-        canonical_net = latest_equity.get("realized_pnl")
-        canonical_fees = latest_equity.get("fees_paid_total")
-
-        if canonical_net is not None:
-            net_value = _to_float(canonical_net)
-            fee_value = _to_float(canonical_fees, _to_float(position_summary.get("fees_paid")))
-            gross_value = net_value + fee_value
-
-            closed = int(position_summary.get("positions_closed") or 0)
-            wins = int(position_summary.get("wins") or 0)
-            losses = int(position_summary.get("losses") or 0)
-
-            # Rebuild aggregate PnL fields using the canonical account totals.
-            position_summary["net_realized_pnl"] = round(net_value, 8)
-            position_summary["fees_paid"] = round(fee_value, 8)
-            position_summary["gross_realized_pnl"] = round(gross_value, 8)
-            position_summary["expectancy_net_pnl"] = round(net_value / closed, 8) if closed else 0.0
-
-            # If all closed trades are losers, use canonical net/closed as the
-            # average loss. This keeps Trade Quality consistent with the summary.
-            if wins == 0 and losses == closed and closed > 0:
-                position_summary["average_win_pnl"] = 0.0
-                position_summary["average_loss_pnl"] = round(net_value / closed, 8)
-                position_summary["best_trade"] = max(_to_float(item.get("net_realized_pnl")) for item in items if item.get("status") == "closed") if closed else 0.0
-                position_summary["worst_trade"] = min(_to_float(item.get("net_realized_pnl")) for item in items if item.get("status") == "closed") if closed else 0.0
-
-            position_summary["fee_to_gross_realized_ratio"] = (
-                round(fee_value / abs(gross_value), 8) if gross_value else None
-            )
-
-    time_analytics = build_time_analytics_v2(items)
-
+def read_account_balance_pnl(account_id: int) -> dict[str, Any] | None:
+    with get_conn() as conn, conn.cursor() as cur:
+        prepare_analytics_read(cur)
+        cur.execute("""
+            SELECT account_id, realized_pnl, fees_paid_total, unrealized_pnl,
+                   cash_balance, equity, updated_at
+            FROM account_balances WHERE account_id = %s
+        """, (account_id,))
+        row = cur.fetchone()
+    if not row:
+        return None
+    if int(row[0]) != account_id:
+        raise RuntimeError("account_balance_mismatch")
+    gross = _to_float(row[1])
+    fees = abs(_to_float(row[2]))
     return {
-        "ok": True,
-        "performance_v2_version": PERFORMANCE_V2_VERSION,
-        "account_id": account_id,
-        "pnl_convention": {
-            **PNL_CONVENTION,
-            "realized_pnl_source": "evaluator_equity_history.realized_pnl",
-            "realized_pnl_interpretation": "net_realized_pnl",
-            "gross_realized_pnl_formula": "net_realized_pnl + fees_paid_total",
-            "fees_source": "evaluator_equity_history.fees_paid_total",
-        },
-        "latest_equity": latest_equity,
-        "position_summary": position_summary,
-        "leg_summary": build_leg_performance(items),
-        "cost_breakdown": build_cost_breakdown(items),
-        "equity": equity,
-        "time_analytics": time_analytics,
-        "positions": {
-            "count": len(items),
-            "items": items,
-        },
+        "account_id": int(row[0]), "source": "account_balances",
+        "gross_realized_pnl": gross, "fees_paid_total": fees,
+        "net_realized_pnl": gross - fees,
+        "unrealized_pnl": _to_float(row[3]),
+        "cash_balance": _to_float(row[4]), "equity": _to_float(row[5]),
+        "updated_at": _iso(row[6]),
     }
 
-def get_performance_v2_summary(account_id: int, limit: int | None = None) -> dict[str, Any]:
-    position_payload = build_position_performance(account_id, limit)
-    items = position_payload["items"]
+def _capture(source, fn, errors):
+    try:
+        value = fn()
+        if value is None:
+            errors.append({"source": source, "error": "not_available"})
+        return value
+    except Exception as exc:
+        errors.append({"source": source, "error": str(exc)[:256] or type(exc).__name__})
+        return None
 
+def _position_sections(account_id, limit, include_positions):
+    payload = build_position_performance(account_id, limit)
+    items = payload["items"]
     return {
-        "ok": True,
-        "performance_v2_version": PERFORMANCE_V2_VERSION,
-        "account_id": account_id,
-        "pnl_convention": PNL_CONVENTION,
-        "latest_equity": fetch_latest_equity(account_id),
         "position_summary": summarize_position_performance(items),
         "leg_summary": build_leg_performance(items),
         "cost_breakdown": build_cost_breakdown(items),
+        "time_analytics": build_time_analytics_v2(items),
+        "position_sample": payload["sample"],
+        "positions": {"count": len(items), **({"items": items} if include_positions else {})},
     }
 
+def get_performance_v2(account_id: int, limit: int | None = None,
+                       equity_limit: int = DEFAULT_EQUITY_POINTS,
+                       range_days: int = DEFAULT_RANGE_DAYS,
+                       include_positions: bool = True) -> dict[str, Any]:
+    limit = bounded_position_limit(limit)
+    errors = []
+    balance = _capture("account_balance", lambda: read_account_balance_pnl(account_id), errors)
+    equity = _capture("equity_window", lambda: build_equity_drawdown_v2(account_id, equity_limit, range_days), errors)
+    positions = _capture("position_outcomes", lambda: _position_sections(account_id, limit, include_positions), errors)
+    # Legacy detailed bundle consumers retain the optional latest snapshot.
+    # The page uses the authoritative balance and last chart point instead.
+    latest = None
+    if include_positions:
+        try:
+            latest = fetch_latest_equity(account_id)
+        except Exception as exc:
+            errors.append({"source": "latest_equity", "error": str(exc)[:256]})
+    sections = {"account_balance": balance is not None,
+                "equity_window": equity is not None,
+                "position_outcomes": positions is not None}
+    result = {
+        "ok": all(sections.values()) and not errors,
+        "partial": not all(sections.values()) or bool(errors),
+        "performance_v2_version": PERFORMANCE_V2_VERSION,
+        "account_id": account_id, "sections": sections, "errors": errors,
+        "pnl_convention": {**PNL_CONVENTION, "position_scope": "recent_position_sample",
+                           "account_pnl_source": "account_balances",
+                           "account_net_formula": "realized_pnl - fees_paid_total"},
+        "account_balance_pnl": balance,
+        "latest_equity": latest,
+        "equity": equity,
+        "position_summary": None, "leg_summary": None, "cost_breakdown": None,
+        "time_analytics": None, "position_sample": None, "positions": None,
+    }
+    if positions is not None:
+        result.update(positions)
+    return result
+
+def get_performance_v2_summary(account_id: int, limit: int | None = None) -> dict[str, Any]:
+    sections = _position_sections(account_id, bounded_position_limit(limit), False)
+    return {"ok": True, "performance_v2_version": PERFORMANCE_V2_VERSION,
+            "account_id": account_id, "pnl_convention": PNL_CONVENTION,
+            "latest_equity": fetch_latest_equity(account_id),
+            "account_balance_pnl": read_account_balance_pnl(account_id), **sections}
 
 def get_performance_v2_positions(account_id: int, limit: int | None = None) -> dict[str, Any]:
-    return build_position_performance(account_id, limit)
+    return build_position_performance(account_id, bounded_position_limit(limit))
 
-
-
-def get_performance_v2_equity(account_id: int, equity_limit: int = 10000) -> dict[str, Any]:
-    return {
-        "ok": True,
-        "performance_v2_version": PERFORMANCE_V2_VERSION,
-        "account_id": account_id,
-        "pnl_convention": PNL_CONVENTION,
-        "equity": build_equity_drawdown_v2(account_id, equity_limit),
-    }
-
+def get_performance_v2_equity(account_id: int, equity_limit: int = DEFAULT_EQUITY_POINTS,
+                              range_days: int = DEFAULT_RANGE_DAYS) -> dict[str, Any]:
+    return {"ok": True, "performance_v2_version": PERFORMANCE_V2_VERSION,
+            "account_id": account_id, "pnl_convention": PNL_CONVENTION,
+            "equity": build_equity_drawdown_v2(account_id, equity_limit, range_days)}

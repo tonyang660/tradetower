@@ -45,6 +45,16 @@ def _safe_get(
             "error": "non_dict_payload",
         }
 
+    if source == "performance_v2":
+        if payload.get("account_id") != (params or {}).get("account_id"):
+            return None, {"source": source, "path": path, "status_code": status_code,
+                          "error": "upstream_account_mismatch"}
+        if payload.get("partial") or payload.get("ok") is not True:
+            # Retain valid sections in the normalized view while marking this
+            # legacy aggregate partial instead of declaring full success.
+            return payload, {"source": source, "path": path, "status_code": status_code,
+                             "error": payload.get("errors") or "performance_sections_unavailable"}
+
     return payload, None
 
 
@@ -84,6 +94,10 @@ def _normalize_performance(performance_payload: dict[str, Any] | None) -> dict[s
             "latest_equity": None,
             "equity_curve": [],
             "drawdown_summary": None,
+            "account_balance_pnl": None,
+            "position_sample": None,
+            "equity_window": None,
+            "sections": {},
             "leg_summary": None,
             "cost_breakdown": None,
             "positions": [],
@@ -97,6 +111,10 @@ def _normalize_performance(performance_payload: dict[str, Any] | None) -> dict[s
         "latest_equity": performance_payload.get("latest_equity"),
         "equity_curve": _items(equity),
         "drawdown_summary": _dict_value(equity, "summary"),
+        "account_balance_pnl": performance_payload.get("account_balance_pnl"),
+        "position_sample": performance_payload.get("position_sample"),
+        "equity_window": _dict_value(equity, "window"),
+        "sections": performance_payload.get("sections") or {},
         "leg_summary": performance_payload.get("leg_summary"),
         "cost_breakdown": performance_payload.get("cost_breakdown"),
         "positions": _items(positions),
@@ -287,6 +305,9 @@ def get_dashboard_v2_overview(account_id: int, limit: int = 250, cycle_limit: in
         "account_id": account_id,
         "generated_at": snapshot["generated_at"],
         "performance_summary": snapshot["performance"]["summary"],
+        "account_balance_pnl": snapshot["performance"]["account_balance_pnl"],
+        "position_sample": snapshot["performance"]["position_sample"],
+        "equity_window": snapshot["performance"]["equity_window"],
         "latest_equity": snapshot["performance"]["latest_equity"],
         "drawdown_summary": snapshot["performance"]["drawdown_summary"],
         "cost_breakdown": snapshot["performance"]["cost_breakdown"],
@@ -404,3 +425,4 @@ def get_dashboard_v2_live(account_id: int, limit: int = 50) -> dict[str, Any]:
         },
         "errors": errors,
     }
+
