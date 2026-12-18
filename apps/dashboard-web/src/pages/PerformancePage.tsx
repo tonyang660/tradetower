@@ -27,9 +27,12 @@ export default function PerformancePage() {
   const [rangeDays, setRangeDays] = useState<PerformanceRangeDays>(30);
   const [autoRefresh, setAutoRefresh] = useState(true);
   // Remount on account OR range switch: stale results cannot appear in a new scope.
-  return <PerformanceAccountPage key={`${selectedAccountId}:${rangeDays}`} accountId={selectedAccountId}
-    accountName={selectedAccount?.account_name} rangeDays={rangeDays} setRangeDays={setRangeDays}
-    autoRefresh={autoRefresh} setAutoRefresh={setAutoRefresh} />;
+  return <div className="space-y-6">
+    <PerformanceAccountPage key={`${selectedAccountId}:${rangeDays}`} accountId={selectedAccountId}
+      accountName={selectedAccount?.account_name} rangeDays={rangeDays} setRangeDays={setRangeDays}
+      autoRefresh={autoRefresh} setAutoRefresh={setAutoRefresh} />
+    <TradingCalendarPanel key={selectedAccountId} accountId={selectedAccountId} autoRefresh={autoRefresh} />
+  </div>;
 }
 
 function PerformanceAccountPage({ accountId, accountName, rangeDays, setRangeDays, autoRefresh, setAutoRefresh }: {
@@ -185,9 +188,8 @@ function PerformanceAccountPage({ accountId, accountName, rangeDays, setRangeDay
             <MetricBarChartPanel title="Weekday Performance" subtitle="Sample net PnL by weekday" data={data.weekday_performance} xKey="weekday" />
             <MetricBarChartPanel title="Session Performance" subtitle="Sample net PnL by trading session" data={data.session_performance} xKey="session" />
           </div>
-          <TradingCalendarPanel days={data.calendar_days} monthlySummary={data.monthly_summary} />
         </> : <GlassCard><div className="text-white/60">No closed trades in the recent position sample.</div></GlassCard>}
-      </> : <Unavailable>Position-outcome diagnostics unavailable; no trade statistics or calendar totals have been estimated.</Unavailable>}
+      </> : <Unavailable>Position-outcome diagnostics unavailable; no sampled trade statistics have been estimated.</Unavailable>}
     </>}
   </div>;
 }

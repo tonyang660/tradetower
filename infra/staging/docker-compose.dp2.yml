@@ -1,0 +1,14 @@
+# Opt-in overlay; no host ports or shared raw data volumes.
+services:
+  analytics-read-model:
+    build:
+      context: ../..
+      dockerfile: services/evaluator/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../env/staging.env
+    command: ["python", "/app/app/analytics_read_model_worker.py", "--watch", "--interval", "15"]
+    depends_on:
+      - postgres
+    cpus: "0.5"
+    mem_limit: 256m

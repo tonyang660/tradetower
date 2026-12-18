@@ -1,3 +1,4 @@
+import type { PerformanceCalendarResponse } from "../types/performanceCalendar";
 import type { SystemHealthPageV2Response, ConfigurationPageV2Response } from "../types/systemConfigurationV2";
 import type { StrategyAnalyticsPageV2Response } from "../types/strategyAnalyticsV2";
 import type { PerformancePageV2Response, PerformanceRangeDays } from "../types/performanceV2";
@@ -72,3 +73,9 @@ export function fetchConfigurationPageV2() {
   return getJson<ConfigurationPageV2Response>("/dashboard/v2/configuration-page");
 }
 
+
+export function fetchPerformanceCalendar(accountId: number, month: string, signal?: AbortSignal) {
+  return getJson<PerformanceCalendarResponse>(
+    `/dashboard/v2/performance-calendar?account_id=${accountId}&month=${encodeURIComponent(month)}`, signal, "no-store"
+  );
+}

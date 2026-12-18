@@ -35,7 +35,7 @@ def lane_status():
 
 @contextmanager
 def read_lane(path):
-    heavy = path.startswith(HEAVY_PREFIXES)
+    heavy = path != "/performance/v2/calendar" and path.startswith(HEAVY_PREFIXES)
     slot = _heavy_slots if heavy else _read_slots
     key = "heavy_active" if heavy else "read_active"
     admitted = slot.acquire(blocking=False)

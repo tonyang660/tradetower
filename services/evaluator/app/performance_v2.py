@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any
 
@@ -57,10 +58,7 @@ def _avg(values: list[float]) -> float | None:
     return round(sum(values) / len(values), 8) if values else None
 
 
-def fetch_positions(account_id: int, limit: int | None = None) -> list[dict[str, Any]]:
-    sql = """
-        SELECT
-            position_id,
+POSITION_COLUMNS = """            position_id,
             account_id,
             symbol,
             side,
@@ -80,21 +78,17 @@ def fetch_positions(account_id: int, limit: int | None = None) -> list[dict[str,
             opened_at,
             closed_at,
             status
-        FROM positions
-        WHERE account_id = %s
-        ORDER BY COALESCE(closed_at, opened_at) DESC NULLS LAST, position_id DESC
-    """
-    params: list[Any] = [account_id]
-    if limit is not None:
-        sql += " LIMIT %s"
-        params.append(limit)
+"""
 
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            prepare_analytics_read(cur)
-            cur.execute(sql, params)
-            rows = cur.fetchall()
+@contextmanager
+def _read_cursor(cursor=None):
+    if cursor is not None:
+        yield cursor
+    else:
+        with get_conn() as conn, conn.cursor() as cur:
+            yield cur
 
+def _positions_from_rows(rows):
     items = []
     for row in rows:
         items.append({
@@ -122,6 +116,27 @@ def fetch_positions(account_id: int, limit: int | None = None) -> list[dict[str,
     return items
 
 
+def fetch_positions(account_id: int, limit: int | None = None, cursor=None,
+                    *, closed_start=None, closed_end=None, position_ids=None) -> list[dict[str, Any]]:
+    sql = f"SELECT {POSITION_COLUMNS} FROM positions WHERE account_id = %s"
+    params: list[Any] = [account_id]
+    if closed_start is not None and closed_end is not None:
+        sql += " AND status = 'closed' AND closed_at >= %s AND closed_at < %s"
+        params += [closed_start, closed_end]
+    if position_ids is not None:
+        sql += " AND position_id = ANY(%s)"
+        params.append(position_ids)
+    sql += (" ORDER BY closed_at DESC, position_id DESC" if closed_start is not None and closed_end is not None
+            else " ORDER BY COALESCE(closed_at, opened_at) DESC NULLS LAST, position_id DESC")
+    if limit is not None:
+        sql += " LIMIT %s"
+        params.append(limit)
+    with _read_cursor(cursor) as cur:
+        prepare_analytics_read(cur)
+        cur.execute(sql, params)
+        return _positions_from_rows(cur.fetchall())
+
+
 # Only events used by the existing position reconstruction are transferred.
 # Do not cap realizations per position: that would silently lose PnL.
 PERFORMANCE_EVENT_TYPES = (
@@ -133,10 +148,10 @@ PERFORMANCE_EVENT_TYPES = (
     "STOP_LOSS_EXECUTED", "SL_HIT", "SL_FILLED",
 )
 
-def fetch_position_events(account_id: int, position_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+def fetch_position_events(account_id: int, position_ids: list[int], cursor=None) -> dict[int, list[dict[str, Any]]]:
     if not position_ids:
         return {}
-    with get_conn() as conn, conn.cursor() as cur:
+    with _read_cursor(cursor) as cur:
         prepare_analytics_read(cur)
         cur.execute("""
             SELECT position_id, event_type,
@@ -170,69 +185,68 @@ def _has_execution_details_json() -> bool:
         """)
         return bool(cur.fetchone()[0])
 
-def fetch_execution_costs(account_id: int, position_ids: list[int]) -> dict[int, dict[str, Any]]:
+def fetch_execution_costs(account_id: int, position_ids: list[int], cursor=None) -> dict[int, dict[str, Any]]:
     # Fetch actual execution costs per position without double-counting executions.
     if not position_ids:
         return {}
 
     has_execution_details_json = _has_execution_details_json()
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            if has_execution_details_json:
-                position_id_texts = [str(position_id) for position_id in position_ids]
-                prepare_analytics_read(cur)
-                cur.execute(
-                    """
-                    WITH distinct_executions AS (
-                        SELECT DISTINCT
-                            details_json->>'position_id' AS position_id,
-                            execution_id,
-                            fee_paid,
-                            slippage_bps
-                        FROM execution_reports
-                        WHERE account_id = %s
-                          AND details_json->>'position_id' = ANY(%s)
-                    )
-                    SELECT
-                        position_id,
-                        COALESCE(SUM(fee_paid), 0) AS fees_paid,
-                        COALESCE(AVG(slippage_bps), 0) AS avg_slippage_bps,
-                        COUNT(execution_id) AS executions
-                    FROM distinct_executions
-                    GROUP BY position_id
-                    """,
-                    (account_id, position_id_texts),
+    with _read_cursor(cursor) as cur:
+        if has_execution_details_json:
+            position_id_texts = [str(position_id) for position_id in position_ids]
+            prepare_analytics_read(cur)
+            cur.execute(
+                """
+                WITH distinct_executions AS (
+                    SELECT DISTINCT
+                        details_json->>'position_id' AS position_id,
+                        execution_id,
+                        fee_paid,
+                        slippage_bps
+                    FROM execution_reports
+                    WHERE account_id = %s
+                      AND details_json->>'position_id' = ANY(%s)
                 )
-            else:
-                prepare_analytics_read(cur)
-                cur.execute(
-                    """
-                    WITH distinct_executions AS (
-                        SELECT DISTINCT
-                            pe.position_id,
-                            er.execution_id,
-                            er.fee_paid,
-                            er.slippage_bps
-                        FROM position_events pe
-                        JOIN execution_reports er
-                          ON er.execution_id = pe.execution_id
-                         AND er.account_id = pe.account_id
-                        WHERE pe.account_id = %s
-                          AND pe.position_id = ANY(%s)
-                          AND pe.execution_id IS NOT NULL
-                    )
-                    SELECT
-                        position_id,
-                        COALESCE(SUM(fee_paid), 0) AS fees_paid,
-                        COALESCE(AVG(slippage_bps), 0) AS avg_slippage_bps,
-                        COUNT(execution_id) AS executions
-                    FROM distinct_executions
-                    GROUP BY position_id
-                    """,
-                    (account_id, position_ids),
+                SELECT
+                    position_id,
+                    COALESCE(SUM(fee_paid), 0) AS fees_paid,
+                    COALESCE(AVG(slippage_bps), 0) AS avg_slippage_bps,
+                    COUNT(execution_id) AS executions
+                FROM distinct_executions
+                GROUP BY position_id
+                """,
+                (account_id, position_id_texts),
+            )
+        else:
+            prepare_analytics_read(cur)
+            cur.execute(
+                """
+                WITH distinct_executions AS (
+                    SELECT DISTINCT
+                        pe.position_id,
+                        er.execution_id,
+                        er.fee_paid,
+                        er.slippage_bps
+                    FROM position_events pe
+                    JOIN execution_reports er
+                      ON er.execution_id = pe.execution_id
+                     AND er.account_id = pe.account_id
+                    WHERE pe.account_id = %s
+                      AND pe.position_id = ANY(%s)
+                      AND pe.execution_id IS NOT NULL
                 )
+                SELECT
+                    position_id,
+                    COALESCE(SUM(fee_paid), 0) AS fees_paid,
+                    COALESCE(AVG(slippage_bps), 0) AS avg_slippage_bps,
+                    COUNT(execution_id) AS executions
+                FROM distinct_executions
+                GROUP BY position_id
+                """,
+                (account_id, position_ids),
+            )
 
-            rows = cur.fetchall()
+        rows = cur.fetchall()
 
     result = {}
     for row in rows:
@@ -430,24 +444,34 @@ def build_position_performance_item(
         "exit_reason": exit_reason,
     }
 
-def build_position_performance(account_id: int, limit: int | None = None) -> dict[str, Any]:
-    limit = bounded_position_limit(limit)
-    fetched = fetch_positions(account_id, limit + 1)
-    positions = fetched[:limit]
+def build_raw_position_items(account_id, positions, cursor=None):
+    ids = [int(p["position_id"]) for p in positions]
+    events = fetch_position_events(account_id, ids, cursor)
+    costs = fetch_execution_costs(account_id, ids, cursor)
+    return [build_position_performance_item(p, events.get(p["position_id"], []),
+                                            costs.get(p["position_id"])) for p in positions]
+
+def build_position_items(account_id, positions, cursor):
+    """Use only source-version-valid closed facts; rebuild misses/open positions."""
+    from position_outcome_model import read_position_facts
     if any(p.get("account_id") != account_id for p in positions):
         raise RuntimeError("position_account_mismatch")
-    position_ids = [int(position["position_id"]) for position in positions]
-    events_by_position = fetch_position_events(account_id, position_ids)
-    costs_by_position = fetch_execution_costs(account_id, position_ids)
+    cached = read_position_facts(cursor, account_id, positions)
+    missing = [p for p in positions if p["position_id"] not in cached]
+    fresh = build_raw_position_items(account_id, missing, cursor) if missing else []
+    combined = {**cached, **{p["position_id"]: p for p in fresh}}
+    return [combined[p["position_id"]] for p in positions], {
+        "cached": len(cached), "raw": len(missing), "mode": "source_revision_validated"
+    }
 
-    items = [
-        build_position_performance_item(
-            position,
-            events_by_position.get(int(position["position_id"]), []),
-            costs_by_position.get(int(position["position_id"])),
-        )
-        for position in positions
-    ]
+def build_position_performance(account_id: int, limit: int | None = None) -> dict[str, Any]:
+    limit = bounded_position_limit(limit)
+    # Source revision, selected rows and raw fallback all share one snapshot.
+    with get_conn() as conn, conn.transaction(), conn.cursor() as cur:
+        cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        fetched = fetch_positions(account_id, limit + 1, cur)
+        positions = fetched[:limit]
+        items, cache_meta = build_position_items(account_id, positions, cur)
 
     return {
         "ok": True,
@@ -455,6 +479,7 @@ def build_position_performance(account_id: int, limit: int | None = None) -> dic
         "account_id": account_id,
         "count": len(items),
         "items": items,
+        "read_model": cache_meta,
         "sample": {
             "limit": limit, "count": len(items), "truncated": len(fetched) > limit,
             "closed_count": sum(p["status"] == "closed" for p in items),
@@ -837,7 +862,7 @@ def _position_sections(account_id, limit, include_positions):
         "leg_summary": build_leg_performance(items),
         "cost_breakdown": build_cost_breakdown(items),
         "time_analytics": build_time_analytics_v2(items),
-        "position_sample": payload["sample"],
+        "position_sample": {**payload["sample"], "read_model": payload["read_model"]},
         "positions": {"count": len(items), **({"items": items} if include_positions else {})},
     }
 

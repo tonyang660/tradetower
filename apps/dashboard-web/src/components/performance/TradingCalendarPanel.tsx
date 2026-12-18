@@ -1,257 +1,221 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, RefreshCcw } from "lucide-react";
 import ChartCard from "./ChartCard";
-import type { CalendarDayItem, MonthlySummary } from "../../types/performance";
-import { money, metricNumber, monthLabel } from "../../lib/performance";
+import { money } from "../../lib/performance";
+import { fetchPerformanceCalendar } from "../../lib/dashboardV2";
+import type { CalendarDay, PerformanceCalendarResponse } from "../../types/performanceCalendar";
 
-type CalendarCell = {
-  date: Date;
-  isoDate: string;
-  dayNumber: number;
-  isCurrentMonth: boolean;
-  isFuture: boolean;
-  isToday: boolean;
-  pnl: number;
-  trades: number;
-  winRate: number;
-  hasData: boolean;
-};
+const VERSION = "dp2_monthly_closed_position_calendar";
+const BUTTON = "rounded-xl border border-white/10 bg-white/5 p-2 text-white/75 hover:bg-white/10 disabled:opacity-30";
+const HEADERS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Week PnL"];
 
-function toUtcIsoDate(date: Date) {
-  const year = date.getUTCFullYear();
-  const month = `${date.getUTCMonth() + 1}`.padStart(2, "0");
-  const day = `${date.getUTCDate()}`.padStart(2, "0");
-  return `${year}-${month}-${day}`;
+function utcMonth(now = new Date()) {
+  return now.toISOString().slice(0, 7);
+}
+function monthDate(month: string, day = 1) {
+  const [year, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(year, m - 1, day));
+}
+function adjacentMonth(month: string, delta: number) {
+  const d = monthDate(month);
+  d.setUTCMonth(d.getUTCMonth() + delta);
+  return utcMonth(d);
+}
+function monthLabel(month: string) {
+  return monthDate(month).toLocaleDateString(undefined, { year: "numeric", month: "long", timeZone: "UTC" });
+}
+function isoDay(d: Date) { return d.toISOString().slice(0, 10); }
+
+function monthRows(month: string) {
+  const first = monthDate(month);
+  const next = monthDate(adjacentMonth(month, 1));
+  const weekStart = new Date(first);
+  weekStart.setUTCDate(first.getUTCDate() - (first.getUTCDay() + 6) % 7);
+  const rows: Date[][] = [];
+  for (let d = new Date(weekStart); d < next; ) {
+    const row: Date[] = [];
+    for (let i = 0; i < 7; i++) {
+      row.push(new Date(d));
+      d.setUTCDate(d.getUTCDate() + 1);
+    }
+    rows.push(row);
+  }
+  return rows;
 }
 
-function utcDate(year: number, monthIndex: number, day: number) {
-  return new Date(Date.UTC(year, monthIndex, day));
+function pnlColor(value: number) {
+  return value > 0 ? "text-emerald-300" : value < 0 ? "text-rose-300" : "text-white/70";
+}
+function cellStyle(day: CalendarDay | undefined, active: boolean) {
+  if (!active) return "border-white/5 bg-white/[0.025] text-white/25";
+  if (!day) return "border-white/8 bg-white/[0.035] text-white/40";
+  return day.pnl > 0 ? "border-emerald-400/20 bg-emerald-500/10" :
+    day.pnl < 0 ? "border-rose-400/20 bg-rose-500/10" : "border-white/8 bg-white/5";
 }
 
-function monthFromSummaryOrNow(monthlySummary?: MonthlySummary) {
-  const month = monthlySummary?.month;
-  if (month && /^\d{4}-\d{2}$/.test(month)) {
-    const [year, monthNumber] = month.split("-").map(Number);
-    return {
-      year,
-      monthIndex: monthNumber - 1,
-      monthKey: month,
-    };
-  }
-
-  const now = new Date();
-  return {
-    year: now.getUTCFullYear(),
-    monthIndex: now.getUTCMonth(),
-    monthKey: `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`,
-  };
+export default function TradingCalendarPanel({ accountId, autoRefresh }: { accountId: number; autoRefresh: boolean }) {
+  // Account changes remount the parent key; return to the current UTC month.
+  const [month, setMonth] = useState(utcMonth);
+  return <CalendarMonth key={`${accountId}:${month}`} accountId={accountId}
+    month={month} setMonth={setMonth} autoRefresh={autoRefresh}/>;
 }
 
-function buildMonthCellsUtc(days: CalendarDayItem[], monthlySummary?: MonthlySummary): CalendarCell[] {
-  const now = new Date();
-  const { year: currentYear, monthIndex: currentMonth } = monthFromSummaryOrNow(monthlySummary);
-
-  const firstDay = utcDate(currentYear, currentMonth, 1);
-  const lastDay = utcDate(currentYear, currentMonth + 1, 0);
-
-  const todayIso = toUtcIsoDate(now);
-  const dayMap = new Map(days.map((d) => [d.date, d]));
-
-  const cells: CalendarCell[] = [];
-
-  const jsDay = firstDay.getUTCDay();
-  const mondayFirstOffset = jsDay === 0 ? 6 : jsDay - 1;
-
-  for (let i = 0; i < mondayFirstOffset; i++) {
-    const blankDate = utcDate(currentYear, currentMonth, 1 - (mondayFirstOffset - i));
-    cells.push({
-      date: blankDate,
-      isoDate: toUtcIsoDate(blankDate),
-      dayNumber: blankDate.getUTCDate(),
-      isCurrentMonth: false,
-      isFuture: false,
-      isToday: false,
-      pnl: 0,
-      trades: 0,
-      winRate: 0,
-      hasData: false,
-    });
-  }
-
-  for (let day = 1; day <= lastDay.getUTCDate(); day++) {
-    const cellDate = utcDate(currentYear, currentMonth, day);
-    const isoDate = toUtcIsoDate(cellDate);
-    const found = dayMap.get(isoDate);
-
-    const isFuture = isoDate > todayIso;
-    const isToday = isoDate === todayIso;
-
-    cells.push({
-      date: cellDate,
-      isoDate,
-      dayNumber: day,
-      isCurrentMonth: true,
-      isFuture,
-      isToday,
-      pnl: found?.pnl ?? 0,
-      trades: found?.trades ?? 0,
-      winRate: found?.win_rate ?? 0,
-      hasData: !!found,
-    });
-  }
-
-  while (cells.length % 7 !== 0) {
-    const nextIndex = cells.length - (mondayFirstOffset + lastDay.getUTCDate()) + 1;
-    const trailingDate = utcDate(currentYear, currentMonth + 1, nextIndex);
-    cells.push({
-      date: trailingDate,
-      isoDate: toUtcIsoDate(trailingDate),
-      dayNumber: trailingDate.getUTCDate(),
-      isCurrentMonth: false,
-      isFuture: true,
-      isToday: false,
-      pnl: 0,
-      trades: 0,
-      winRate: 0,
-      hasData: false,
-    });
-  }
-
-  return cells;
-}
-
-function cellTone(cell: CalendarCell) {
-  if (!cell.isCurrentMonth) {
-    return "border-white/5 bg-white/[0.025] text-white/16";
-  }
-
-  if (cell.isFuture) {
-    return "border-white/10 bg-white/[0.07] text-white/78";
-  }
-
-  if (cell.pnl > 0) {
-    return "border-emerald-400/15 bg-emerald-500/10 text-white";
-  }
-
-  if (cell.pnl < 0) {
-    return "border-rose-400/15 bg-rose-500/10 text-white";
-  }
-
-  return "border-white/8 bg-white/5 text-white/70";
-}
-
-function todayRing(cell: CalendarCell) {
-  return cell.isToday
-    ? "ring-1 ring-violet-300/60 shadow-[0_0_0_1px_rgba(196,181,253,0.18),0_0_20px_rgba(168,85,247,0.18)]"
-    : "";
-}
-
-const weekdayHeaders = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-export default function TradingCalendarPanel({
-  days,
-  monthlySummary,
-}: {
-  days: CalendarDayItem[];
-  monthlySummary: MonthlySummary;
+function CalendarMonth({ accountId, month, setMonth, autoRefresh }: {
+  accountId: number; month: string; setMonth: (m: string) => void; autoRefresh: boolean;
 }) {
-  const cells = buildMonthCellsUtc(days, monthlySummary);
-  const { monthKey } = monthFromSummaryOrNow(monthlySummary);
-  const headerMonth = monthLabel(monthKey);
+  const [data, setData] = useState<PerformanceCalendarResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const controllerRef = useRef<AbortController | null>(null);
+  const retryRef = useRef<number | null>(null);
+  const retried = useRef(false);
 
-  return (
-    <ChartCard
-      title="Trading Calendar"
-      subtitle="Day-by-day realized performance grouped by UTC close date"
-      right={`${headerMonth} · UTC`}
-    >
-      <div className="grid gap-4 xl:grid-cols-[1.6fr_0.8fr]">
-        <div>
-          <div className="mb-3 grid grid-cols-7 gap-2">
-            {weekdayHeaders.map((day) => (
-              <div
-                key={day}
-                className="px-2 text-center text-[11px] uppercase tracking-[0.16em] text-white/35"
-              >
-                {day}
-              </div>
-            ))}
+  const load = useCallback(async function run() {
+    if (controllerRef.current || document.hidden) return;
+    if (retryRef.current !== null) window.clearTimeout(retryRef.current);
+    retryRef.current = null;
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setRefreshing(true);
+    const deadline = window.setTimeout(() => controller.abort(), 20000);
+    try {
+      const p = await fetchPerformanceCalendar(accountId, month, controller.signal);
+      if (controllerRef.current !== controller || controller.signal.aborted) return;
+      if (!p.ok || p.account_id !== accountId || p.month !== month || p.calendar_version !== VERSION ||
+          p.timezone !== "UTC" || !Array.isArray(p.days) || !Array.isArray(p.weeks) || !p.summary ||
+          p.days.some(d => !d.date.startsWith(month + "-"))) throw new Error("Calendar account or month could not be verified.");
+      setData(p);
+      setError(null);
+      retried.current = false;
+    } catch (err) {
+      if (controllerRef.current !== controller) return;
+      const message = controller.signal.aborted ? "Calendar request timed out." : err instanceof Error ? err.message : "Calendar unavailable.";
+      const busy = message.includes("Request failed: 429");
+      setError(busy ? "Calendar reader busy. Retrying once or refresh manually." : message);
+      if (busy && !retried.current) {
+        retried.current = true;
+        retryRef.current = window.setTimeout(() => { retryRef.current = null; void run(); }, 3000);
+      }
+    } finally {
+      window.clearTimeout(deadline);
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+        setRefreshing(false);
+        setLoading(false);
+      }
+    }
+  }, [accountId, month]);
+
+  useEffect(() => {
+    const initial = window.setTimeout(() => { void load(); }, 0);
+    return () => {
+      window.clearTimeout(initial);
+      if (retryRef.current !== null) window.clearTimeout(retryRef.current);
+      retryRef.current = null;
+      controllerRef.current?.abort();
+      controllerRef.current = null;
+    };
+  }, [load]);
+
+  const needsFirst = data === null;
+  useEffect(() => {
+    const visible = () => { if (!document.hidden && (needsFirst || (autoRefresh && month === utcMonth()))) void load(); };
+    document.addEventListener("visibilitychange", visible);
+    const timer = autoRefresh ? window.setInterval(() => {
+      if (month === utcMonth() && !document.hidden) { retried.current = false; void load(); }
+    }, 60000) : undefined;
+    return () => {
+      document.removeEventListener("visibilitychange", visible);
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [load, autoRefresh, month, needsFirst]);
+
+  const rows = useMemo(() => monthRows(month), [month]);
+  const dayMap = useMemo(() => new Map((data?.days ?? []).map(d => [d.date, d])), [data]);
+  const weekMap = useMemo(() => new Map((data?.weeks ?? []).map(w => [w.week_start, w])), [data]);
+  const current = utcMonth();
+  const today = isoDay(new Date());
+  const summary = data?.summary;
+
+  return <ChartCard title="Trading Calendar" subtitle="Net PnL from closed positions · UTC close date" right={`Account #${accountId}`}>
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-2">
+        <button type="button" aria-label="Previous month" className={BUTTON} disabled={month <= "1970-01"}
+          onClick={() => setMonth(adjacentMonth(month, -1))}><ChevronLeft size={18}/></button>
+        <div className="min-w-[145px] text-center font-semibold text-white" aria-live="polite">{monthLabel(month)}</div>
+        <button type="button" aria-label="Next month" className={BUTTON} disabled={month >= current}
+          onClick={() => setMonth(adjacentMonth(month, 1))}><ChevronRight size={18}/></button>
+        {month !== current && <button type="button" className="rounded-xl border border-white/10 px-3 py-2 text-xs text-white/65"
+          onClick={() => setMonth(current)}>This month</button>}
+      </div>
+      <button type="button" className={BUTTON} aria-label="Refresh calendar" disabled={refreshing}
+        onClick={() => { retried.current = false; void load(); }}>
+        <RefreshCcw size={16} className={refreshing ? "animate-spin" : ""}/>
+      </button>
+    </div>
+    {loading && <div className="rounded-xl bg-white/5 p-4 text-sm text-white/60">Loading {monthLabel(month)}…</div>}
+    {error && <div className="mb-3 rounded-xl border border-amber-400/20 bg-amber-500/10 p-3 text-sm text-amber-100">
+      {data ? "Refresh failed; showing this month's last verified snapshot. " : ""}{error}
+    </div>}
+    {data && summary && <div className="grid gap-4 2xl:grid-cols-[minmax(0,1.6fr)_minmax(190px,0.65fr)]">
+      <div className="overflow-x-auto pb-1">
+        <div className="min-w-[700px]">
+          <div className="mb-2 grid grid-cols-8 gap-2">
+            {HEADERS.map(h => <div key={h} className="text-center text-[11px] font-medium uppercase tracking-wider text-white/45">{h}</div>)}
           </div>
-
-          <div className="grid grid-cols-7 gap-2">
-            {cells.map((cell) => (
-              <div
-                key={cell.isoDate}
-                className={`min-h-[88px] rounded-[18px] border p-2.5 transition ${cellTone(cell)} ${todayRing(cell)}`}
-              >
-                <div className="flex items-start justify-between">
-                  <div
-                    className={`text-sm font-medium ${
-                      !cell.isToday && !cell.isFuture
-                        ? "text-white/30"
-                        : "text-white"
-                    }`}
-                  >
-                    {cell.dayNumber}
-                  </div>
-
-                  {cell.isToday ? (
-                    <div className="rounded-full border border-violet-300/18 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">
-                      Today UTC
+          <div className="space-y-2">
+            {rows.map(row => {
+              const week = weekMap.get(isoDay(row[0]));
+              return <div key={isoDay(row[0])} className="grid grid-cols-8 gap-2">
+                {row.map(d => {
+                  const key = isoDay(d);
+                  const inMonth = key.startsWith(month + "-");
+                  const day = dayMap.get(key);
+                  const isToday = inMonth && key === today;
+                  return <div key={key} className={`min-h-[86px] rounded-xl border p-2 ${cellStyle(day, inMonth)} ${isToday ? "ring-1 ring-violet-300/50" : ""}`}>
+                    <div className="flex items-center justify-between text-xs font-medium">
+                      <span>{d.getUTCDate()}</span>{isToday && <span className="text-[10px] text-violet-200">Today</span>}
                     </div>
-                  ) : null}
-                </div>
-
-                {cell.isCurrentMonth ? (
-                  <div className="mt-3 space-y-1">
-                    {!cell.isFuture ? (
-                      <>
-                        <div
-                          className={`text-xs font-medium ${
-                            cell.pnl > 0
-                              ? "text-emerald-300"
-                              : cell.pnl < 0
-                              ? "text-rose-300"
-                              : "text-white/65"
-                          }`}
-                        >
-                          {money(cell.pnl)}
-                        </div>
-                        <div className="text-[11px] text-white/42">
-                          {cell.trades} {cell.trades === 1 ? "trade" : "trades"}
-                        </div>
-                      </>
-                    ) : (
-                      <div className="pt-2 text-[11px] text-white/28">—</div>
-                    )}
+                    {inMonth && day ? <div className="mt-3 space-y-1">
+                      <div className={`break-words text-xs font-semibold tabular-nums ${pnlColor(day.pnl)}`}>{money(day.pnl)}</div>
+                      <div className="text-[10px] text-white/45">{day.trades} {day.trades === 1 ? "closed trade" : "closed trades"}</div>
+                    </div> : inMonth ? <div className="mt-3 text-xs text-white/30">—</div> : null}
+                  </div>;
+                })}
+                <div className="min-h-[86px] rounded-xl border border-white/10 bg-white/[0.065] p-2">
+                  <div className="text-[10px] uppercase text-white/45">Week total</div>
+                  <div className={`mt-3 break-words text-sm font-semibold tabular-nums ${week ? pnlColor(week.pnl) : "text-white/30"}`}>
+                    {week ? money(week.pnl) : "—"}
                   </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="space-y-3">
-          <div className="rounded-[22px] border border-white/8 bg-white/5 p-4">
-            <div className="text-sm text-white/40">Monthly PnL</div>
-            <div className="mt-1 text-lg font-semibold text-white">
-              {monthlySummary ? money(monthlySummary.pnl) : "$0.00"}
-            </div>
-            <div className="mt-1 text-sm text-white/50">
-              {monthlySummary ? `${metricNumber(monthlySummary.pnl_pct, 2)}%` : "0.00%"}
-            </div>
-          </div>
-
-          <div className="rounded-[22px] border border-white/8 bg-white/5 p-4 text-sm text-white/65">
-            <div className="flex justify-between"><span>Winning days</span><span className="text-white">{monthlySummary?.winning_days ?? 0}</span></div>
-            <div className="mt-2 flex justify-between"><span>Losing days</span><span className="text-white">{monthlySummary?.losing_days ?? 0}</span></div>
-            <div className="mt-2 flex justify-between"><span>Flat days</span><span className="text-white">{monthlySummary?.flat_days ?? 0}</span></div>
-            <div className="mt-3 border-t border-white/8 pt-3 flex justify-between"><span>Best day</span><span className="text-emerald-300">{money(monthlySummary?.best_day)}</span></div>
-            <div className="mt-2 flex justify-between"><span>Worst day</span><span className="text-rose-300">{money(monthlySummary?.worst_day)}</span></div>
-            <div className="mt-3 border-t border-white/8 pt-3 text-xs leading-relaxed text-white/35">
-              Days are bucketed by UTC close date, matching hourly/session analytics.
-            </div>
+                  {week && <div className="mt-1 text-[10px] text-white/45">{week.trades} closed</div>}
+                </div>
+              </div>;
+            })}
           </div>
         </div>
       </div>
-    </ChartCard>
-  );
+      <div className="space-y-3">
+        <div className="rounded-[22px] border border-white/8 bg-white/5 p-4">
+          <div className="text-sm text-white/45">Monthly net PnL</div>
+          <div className={`mt-1 text-xl font-semibold tabular-nums ${pnlColor(summary.pnl)}`}>{money(summary.pnl)}</div>
+          <div className="mt-1 text-xs text-white/45">{summary.closed_trades} closed trades</div>
+        </div>
+        <div className="space-y-2 rounded-[22px] border border-white/8 bg-white/5 p-4 text-sm text-white/65">
+          <div className="flex justify-between gap-2"><span>Winning days</span><span className="text-white">{summary.winning_days}</span></div>
+          <div className="flex justify-between gap-2"><span>Losing days</span><span className="text-white">{summary.losing_days}</span></div>
+          <div className="flex justify-between gap-2"><span>No closed trades</span><span className="text-white">{summary.no_closed_trade_days}</span></div>
+          <div className="flex justify-between gap-2 border-t border-white/10 pt-3"><span>Best day</span><span className={summary.best_day === null ? "text-white/40" : pnlColor(summary.best_day)}>{summary.best_day === null ? "—" : money(summary.best_day)}</span></div>
+          <div className="flex justify-between gap-2"><span>Worst day</span><span className={summary.worst_day === null ? "text-white/40" : pnlColor(summary.worst_day)}>{summary.worst_day === null ? "—" : money(summary.worst_day)}</span></div>
+          <div className="border-t border-white/10 pt-3 text-xs text-white/45">
+            No closed trades counts elapsed UTC dates without a closure, including today so far. Weeks total only days inside this month.
+            {summary.zero_net_with_closures_days > 0 && ` ${summary.zero_net_with_closures_days} trading day(s) had exactly zero net PnL.`}
+          </div>
+        </div>
+        <div className="text-xs text-white/45">
+          All closed positions in this month, independent of the recent trade sample and equity chart range.
+        </div>
+      </div>
+    </div>}
+  </ChartCard>;
 }

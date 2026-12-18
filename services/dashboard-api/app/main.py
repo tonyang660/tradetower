@@ -32,6 +32,7 @@ from backtest_proxy import handle_backtest_get, handle_backtest_post
 from dashboard_aggregation_v2_routes import handle_dashboard_aggregation_v2_get
 from positions_orders_v2_routes import handle_positions_orders_v2_get
 from performance_page_v2_routes import handle_performance_page_v2_get
+from performance_calendar_routes import handle_performance_calendar_get
 from strategy_analytics_page_v2_routes import handle_strategy_analytics_page_v2_get
 from system_configuration_page_v2_routes import handle_system_configuration_page_v2_get
 
@@ -45,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             if status == 429:
                 self.send_header("Retry-After", "3")
-            if self.path.partition("?")[0].startswith("/dashboard/v2/positions-orders") or self.path.partition("?")[0] in ("/dashboard/v2/strategy-analytics-page", "/dashboard/v2/performance-page"):
+            if self.path.partition("?")[0].startswith("/dashboard/v2/positions-orders") or self.path.partition("?")[0] in ("/dashboard/v2/strategy-analytics-page", "/dashboard/v2/performance-page", "/dashboard/v2/performance-calendar"):
                 self.send_header("Cache-Control", "no-store")
 
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -217,6 +218,7 @@ class Handler(BaseHTTPRequestHandler):
         if handle_backtest_get(self, parsed): return
         if handle_dashboard_aggregation_v2_get(self, parsed): return
         if handle_positions_orders_v2_get(self, parsed): return
+        if handle_performance_calendar_get(self, parsed): return
         if handle_performance_page_v2_get(self, parsed): return
         if handle_strategy_analytics_page_v2_get(self, parsed): return
         if handle_system_configuration_page_v2_get(self, parsed): return
