@@ -19,6 +19,7 @@ export type LifecycleEventSource = "position_events" | "execution_reports" | "ev
 export type PositionLifecycleEvent = {
   source: LifecycleEventSource;
   event_id: string;
+  account_id: number;
   position_id: number;
   event_timestamp: string | null;
   event_type: string;

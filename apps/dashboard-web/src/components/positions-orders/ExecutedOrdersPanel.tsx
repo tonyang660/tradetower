@@ -116,6 +116,7 @@ export default function ExecutedOrdersPanel({
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <div className="text-base font-semibold text-white">{item.symbol}</div>
+                      <div className="mt-1 text-xs text-white/50">Acct #{item.accountId} · Execution #{item.executionId} · Order #{item.orderId ?? "—"}</div>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         <span className={`rounded-full px-2.5 py-1 text-[11px] font-medium uppercase tracking-wide ${executionTone(item.executionType)}`}>
                           {item.executionType.replace("_", " ")}

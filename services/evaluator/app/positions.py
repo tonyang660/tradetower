@@ -7,23 +7,16 @@ def get_recent_closed_positions(account_id: int, limit: int):
             cur.execute(
                 """
                 SELECT
-                    trade_id,
-                    account_id,
-                    symbol,
-                    side,
-                    entry_price,
-                    exit_price,
-                    size,
-                    leverage,
-                    notional,
-                    realized_pnl,
-                    fees_paid,
-                    opened_at,
-                    closed_at
-                FROM trades
-                WHERE account_id = %s
-                  AND closed_at IS NOT NULL
-                ORDER BY closed_at DESC
+                    t.trade_id, t.account_id, p.position_id,
+                    t.symbol, t.side, t.entry_price, t.exit_price,
+                    t.size, t.leverage, t.notional, t.realized_pnl,
+                    t.fees_paid, t.opened_at, t.closed_at
+                FROM trades t
+                LEFT JOIN positions p ON p.position_id = t.position_id
+                WHERE t.account_id = %s
+                  AND t.closed_at IS NOT NULL
+                  AND (p.position_id IS NULL OR (p.account_id = t.account_id AND p.status = 'closed'))
+                ORDER BY t.closed_at DESC, t.trade_id DESC
                 LIMIT %s
                 """,
                 (account_id, limit),
@@ -35,6 +28,7 @@ def get_recent_closed_positions(account_id: int, limit: int):
         (
             trade_id,
             account_id_row,
+            position_id,
             symbol,
             side,
             entry_price,
@@ -53,6 +47,7 @@ def get_recent_closed_positions(account_id: int, limit: int):
         items.append({
             "trade_id": int(trade_id),
             "account_id": int(account_id_row),
+            "position_id": int(position_id) if position_id is not None else None,
             "symbol": symbol,
             "direction": side,
             "entry_price": float(entry_price) if entry_price is not None else None,

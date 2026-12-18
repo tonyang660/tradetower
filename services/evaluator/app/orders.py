@@ -23,48 +23,54 @@ def get_executed_orders(account_id: int, limit: int):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT
-                    er.execution_id,
-                    er.order_id,
-                    er.account_id,
-                    er.symbol,
-                    er.execution_type,
-                    er.position_side,
-                    er.fill_price,
-                    er.filled_size,
-                    er.fee_paid,
-                    er.slippage_bps,
-                    er.execution_timestamp,
-                    er.notes,
-                    COALESCE(
-                        o.order_type,
-                        CASE
-                            WHEN er.notes ILIKE '%%limit%%' THEN 'limit'
-                            WHEN er.notes ILIKE '%%market%%' THEN 'market'
-                            ELSE 'unknown'
-                        END
-                    ) AS order_type,
-                    p.position_id AS linked_position_id,
-                    CASE
-                        WHEN ge.details_json ? 'realized_pnl'
-                        THEN (ge.details_json->>'realized_pnl')::numeric
-                        ELSE NULL
-                    END AS realized_pnl
-                FROM execution_reports er
-                LEFT JOIN orders o
-                    ON o.order_id = er.order_id
-                   AND o.account_id = er.account_id
-                LEFT JOIN positions p
-                    ON p.position_id = o.linked_position_id
-                   AND p.account_id = er.account_id
-                LEFT JOIN guardian_events ge
-                    ON ge.account_id = er.account_id
-                   AND (ge.details_json->>'execution_id') ~ '^[0-9]+$'
-                   AND ((ge.details_json->>'execution_id')::int = er.execution_id)
-                   AND ge.event_type IN ('TP1_HIT', 'TP2_HIT', 'TP3_HIT', 'STOP_LOSS_HIT')
-                WHERE er.account_id = %s
-                ORDER BY er.execution_timestamp DESC
-                LIMIT %s
+                WITH candidates AS MATERIALIZED (
+                    SELECT *
+                    FROM execution_reports
+                    WHERE account_id = %s
+                    ORDER BY execution_timestamp DESC NULLS LAST, execution_id DESC
+                    LIMIT %s
+                ), scoped AS MATERIALIZED (
+                    SELECT er.*, o.order_type AS verified_order_type,
+                           COALESCE(p.position_id, links.position_id) AS verified_position_id
+                    FROM candidates er
+                    LEFT JOIN orders o ON o.order_id = er.order_id
+                    LEFT JOIN positions p ON p.position_id = o.linked_position_id
+                    LEFT JOIN LATERAL (
+                        SELECT count(*) AS event_count,
+                               count(DISTINCT pe.position_id) AS position_count,
+                               min(pe.position_id) AS position_id,
+                               bool_and(pe.account_id = er.account_id AND
+                                        owner.account_id IS NOT DISTINCT FROM er.account_id) AS owner_ok
+                        FROM position_events pe
+                        LEFT JOIN positions owner ON owner.position_id = pe.position_id
+                        WHERE pe.execution_id = er.execution_id
+                    ) links ON true
+                    WHERE (o.order_id IS NULL OR o.account_id = er.account_id)
+                      AND (p.position_id IS NULL OR p.account_id = er.account_id)
+                      AND (links.event_count = 0 OR (links.owner_ok IS TRUE AND links.position_count = 1))
+                      AND (p.position_id IS NULL OR links.position_id IS NULL OR p.position_id = links.position_id)
+                )
+                SELECT er.execution_id, er.order_id, er.account_id, er.symbol,
+                       er.execution_type, er.position_side, er.fill_price, er.filled_size,
+                       er.fee_paid, er.slippage_bps, er.execution_timestamp, er.notes,
+                       COALESCE(er.verified_order_type,
+                           CASE WHEN er.notes ILIKE '%%limit%%' THEN 'limit'
+                                WHEN er.notes ILIKE '%%market%%' THEN 'market'
+                                ELSE 'unknown' END),
+                       er.verified_position_id,
+                       CASE WHEN ge.details_json ? 'realized_pnl'
+                            THEN (ge.details_json->>'realized_pnl')::numeric ELSE NULL END
+                FROM scoped er
+                LEFT JOIN LATERAL (
+                    SELECT g.details_json
+                    FROM guardian_events g
+                    WHERE g.account_id = er.account_id
+                      AND g.details_json->>'execution_id' = er.execution_id::text
+                      AND g.event_type IN ('TP1_HIT', 'TP2_HIT', 'TP3_HIT', 'STOP_LOSS_HIT')
+                    ORDER BY g.created_at DESC, g.event_id DESC
+                    LIMIT 1
+                ) ge ON true
+                ORDER BY er.execution_timestamp DESC NULLS LAST, er.execution_id DESC
                 """,
                 (account_id, limit),
             )

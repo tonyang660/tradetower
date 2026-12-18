@@ -4,6 +4,7 @@ from collections import defaultdict
 from typing import Any
 
 from db import get_conn
+from analytics_read_budget import prepare_analytics_read
 
 PERFORMANCE_V2_VERSION = "hotfix20_performance_v2_net_realized_pnl_fee_convention"
 
@@ -79,6 +80,7 @@ def fetch_positions(account_id: int, limit: int | None = None) -> list[dict[str,
 
     with get_conn() as conn:
         with conn.cursor() as cur:
+            prepare_analytics_read(cur)
             cur.execute(sql, params)
             rows = cur.fetchall()
 
@@ -115,6 +117,7 @@ def fetch_position_events(account_id: int, position_ids: list[int]) -> dict[int,
 
     with get_conn() as conn:
         with conn.cursor() as cur:
+            prepare_analytics_read(cur)
             cur.execute(
                 """
                 SELECT
@@ -162,6 +165,7 @@ def fetch_execution_costs(account_id: int, position_ids: list[int]) -> dict[int,
 
     with get_conn() as conn:
         with conn.cursor() as cur:
+            prepare_analytics_read(cur)
             cur.execute(
                 """
                 SELECT EXISTS (
@@ -177,6 +181,7 @@ def fetch_execution_costs(account_id: int, position_ids: list[int]) -> dict[int,
 
             if has_execution_details_json:
                 position_id_texts = [str(position_id) for position_id in position_ids]
+                prepare_analytics_read(cur)
                 cur.execute(
                     """
                     WITH distinct_executions AS (
@@ -200,6 +205,7 @@ def fetch_execution_costs(account_id: int, position_ids: list[int]) -> dict[int,
                     (account_id, position_id_texts),
                 )
             else:
+                prepare_analytics_read(cur)
                 cur.execute(
                     """
                     WITH distinct_executions AS (
@@ -434,6 +440,7 @@ def build_position_performance_item(
 
     return {
         "position_id": position["position_id"],
+        "account_id": position["account_id"],
         "symbol": position["symbol"],
         "side": position["side"],
         "status": position["status"],
@@ -945,3 +952,4 @@ def get_performance_v2_equity(account_id: int, equity_limit: int = 10000) -> dic
         "pnl_convention": PNL_CONVENTION,
         "equity": build_equity_drawdown_v2(account_id, equity_limit),
     }
+

@@ -7,8 +7,8 @@ from config import EVALUATOR_BASE_URL
 from http_client import get_json
 from time_utils import iso_now
 
-POSITIONS_ORDERS_V2_VERSION = "dp1a1_account_verified_positions_orders"
-LIFECYCLE_VERSION = "dp1a_bounded_position_lifecycle"
+POSITIONS_ORDERS_V2_VERSION = "dp1b_account_history_verified_positions_orders"
+LIFECYCLE_VERSION = "dp1b_account_bound_position_lifecycle"
 
 # All five bounded page sources now carry an actual row-level account_id.
 # Never stamp the requested account onto an unverified upstream row.
@@ -35,7 +35,8 @@ def _ownership_error(source: str, payload: dict, account_id: int) -> str | None:
             for row in rows:
                 events = row.get("events")
                 if not isinstance(events, list) or any(
-                    not isinstance(event, dict) or event.get("position_id") != row.get("position_id")
+                    not isinstance(event, dict) or str(event.get("account_id")) != expected
+                    or event.get("position_id") != row.get("position_id")
                     for event in events
                 ):
                     return "upstream_preview_position_mismatch"
@@ -53,7 +54,8 @@ def _ownership_error(source: str, payload: dict, account_id: int) -> str | None:
         if position.get("position_id") != payload.get("position_id"):
             return "upstream_detail_position_mismatch"
         if not isinstance(timeline, list) or any(
-            not isinstance(event, dict) or event.get("position_id") != position.get("position_id")
+            not isinstance(event, dict) or str(event.get("account_id")) != expected
+            or event.get("position_id") != position.get("position_id")
             for event in timeline
         ):
             return "upstream_timeline_position_mismatch"

@@ -83,7 +83,11 @@ export default function PositionEventsPanel({ accountId, lifecycles, preview, un
       if (request.current !== controller || controller.signal.aborted) return;
       if (!response.ok || !response.lifecycle || response.account_id !== accountId ||
         response.lifecycle.account_id !== accountId || response.lifecycle.position_id !== id ||
-        response.lifecycle.position_lifecycle_version !== "dp1a_bounded_position_lifecycle") {
+        response.lifecycle.position.account_id !== accountId ||
+        response.lifecycle.position.position_id !== id ||
+        !Array.isArray(response.lifecycle.timeline) ||
+        response.lifecycle.timeline.some(event => event.account_id !== accountId || event.position_id !== id) ||
+        response.lifecycle.position_lifecycle_version !== "dp1b_account_bound_position_lifecycle") {
         throw new Error("Lifecycle response unavailable or does not match the selected position.");
       }
       setDetail(response.lifecycle);
@@ -102,7 +106,7 @@ export default function PositionEventsPanel({ accountId, lifecycles, preview, un
   }
 
   async function loadRaw(event: PositionLifecycleEvent) {
-    if (rawRequest.current || request.current) return;
+    if (rawRequest.current || request.current || event.account_id !== accountId) return;
     resetRaw();
     const controller = new AbortController();
     rawRequest.current = controller;
@@ -136,7 +140,7 @@ export default function PositionEventsPanel({ accountId, lifecycles, preview, un
 
   return (
     <GlassCard className="h-full">
-      <SectionTitle title="Position Events" subtitle="Recent ledger events and on-demand position lifecycle audit" />
+      <SectionTitle title="Position Events" subtitle={`Account #${accountId} · Recent ledger events and on-demand lifecycle`} />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <select aria-label="Recent position" value={lifecycles.some(p => String(p.position_id) === positionId) ? positionId : ""}
           onChange={e => { resetDetail(); setPositionId(e.target.value); }}
@@ -189,7 +193,7 @@ export default function PositionEventsPanel({ accountId, lifecycles, preview, un
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-sm font-semibold text-white">{symbol}</span>
-                      <span className="rounded-full border border-white/10 bg-white/8 px-2 py-0.5 text-[10px] text-white/60">Pos {event.position_id}</span>
+                      <span className="rounded-full border border-white/10 bg-white/8 px-2 py-0.5 text-[10px] text-white/60">Acct {event.account_id} · Pos {event.position_id}</span>
                       <span className="rounded-full border border-white/10 bg-white/8 px-2 py-0.5 text-[10px] text-white/45">{event.source}</span>
                       <span className="rounded-full border border-cyan-300/15 bg-cyan-400/10 px-2 py-0.5 text-[10px] text-cyan-100">{event.event_type}</span>
                     </div>

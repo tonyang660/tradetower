@@ -73,6 +73,7 @@ export default function OpenPositionsPanel({
                 <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6 items-start">
                   <div>
                     <div className="text-[1.05rem] font-semibold tracking-tight text-white">{p.symbol}</div>
+                    <div className="mt-1 text-[10px] text-white/50">Acct #{p.account_id ?? "—"} · Pos #{p.position_id ?? "—"}</div>
                     <div className={`mt-1 inline-flex rounded-full px-2 py-1 text-[10px] ${p.side === "long" ? "bg-emerald-500/12 text-emerald-200" : "bg-rose-500/12 text-rose-200"}`}>
                       {p.side}
                     </div>

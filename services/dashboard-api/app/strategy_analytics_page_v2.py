@@ -6,102 +6,70 @@ from config import EVALUATOR_BASE_URL
 from http_client import get_json
 from time_utils import iso_now
 
-STRATEGY_ANALYTICS_PAGE_V2_VERSION = "phase7_step13_strategy_analytics_page_v2_hotfix13b_v2_only"
-
-
-def _safe_get(source: str, path: str, params: dict[str, Any] | None = None, timeout: int = 30):
-    payload, status_code, error = get_json(
-        f"{EVALUATOR_BASE_URL}{path}",
-        params=params or {},
-        timeout=timeout,
-    )
-
-    if error:
-        return None, {"source": source, "path": path, "status_code": status_code, "error": error}
-
-    if status_code != 200:
-        return None, {"source": source, "path": path, "status_code": status_code, "error": payload}
-
-    if not isinstance(payload, dict):
-        return None, {"source": source, "path": path, "status_code": status_code, "error": "non_dict_payload"}
-
-    return payload, None
-
-
-def _service_block(payload: dict[str, Any] | None, error: dict[str, Any] | None) -> dict[str, Any]:
-    return {
-        "ok": error is None,
-        "data": payload if error is None else None,
-        "error": error,
-    }
-
-
-def _list(payload: dict[str, Any] | None, key: str) -> list[Any]:
-    if not isinstance(payload, dict):
-        return []
-    value = payload.get(key)
-    return value if isinstance(value, list) else []
-
-
-def _section(payload: dict[str, Any] | None, key: str) -> dict[str, Any]:
-    if not isinstance(payload, dict):
-        return {"summary": None, "items": []}
-    value = payload.get(key)
-    if isinstance(value, dict):
-        return {
-            "summary": value.get("summary"),
-            "items": value.get("items") if isinstance(value.get("items"), list) else [],
-        }
-    return {"summary": None, "items": []}
+STRATEGY_ANALYTICS_PAGE_V2_VERSION = "dp1b_bounded_strategy_page"
+EVALUATOR_VERSION = "dp1b_bounded_strategy_attribution"
 
 
 def get_strategy_analytics_page_v2(account_id: int, limit: int = 500, cycle_limit: int = 100) -> dict[str, Any]:
-    errors: list[dict[str, Any]] = []
-
-    v2_payload, v2_error = _safe_get(
-        "strategy_analytics_v2",
-        "/strategy-analytics/v2",
-        {"account_id": account_id, "limit": limit, "cycle_limit": cycle_limit},
-        timeout=30,
+    path = "/strategy-analytics/v2"
+    payload, status, transport_error = get_json(
+        f"{EVALUATOR_BASE_URL}{path}",
+        params={"account_id": account_id, "limit": limit, "cycle_limit": cycle_limit},
+        timeout=27,
     )
+    message = None
+    if transport_error:
+        message = str(transport_error)[:256]
+    elif not isinstance(payload, dict):
+        message = "invalid_strategy_payload"
+    elif status != 200:
+        message = str(payload.get("error") or payload.get("errors") or "upstream_strategy_failed")[:256]
+    elif payload.get("account_id") != account_id:
+        message = "upstream_account_mismatch"
+    elif payload.get("strategy_analytics_v2_version") != EVALUATOR_VERSION:
+        message = "incompatible_strategy_evaluator_version"
+    elif not isinstance(payload.get("sections"), dict) or not any(payload["sections"].values()):
+        message = "strategy_sections_unavailable"
 
-    if v2_error:
-        errors.append(v2_error)
-
-    if isinstance(v2_payload, dict) and v2_payload.get("position_source_error"):
-        errors.append({
-            "source": "strategy_analytics_v2_position_source",
-            "path": "/strategy-analytics/v2",
-            "status_code": 200,
-            "error": v2_payload.get("position_source_error"),
-        })
-
+    errors = []
+    if message is not None:
+        errors.append({"source": "strategy_analytics_v2", "path": path, "status_code": status, "error": message})
+        payload = {}
+    else:
+        for error in payload.get("errors", []):
+            if isinstance(error, dict):
+                errors.append({
+                    "source": str(error.get("source", "strategy_analytics_v2")),
+                    "path": path, "status_code": status,
+                    "error": str(error.get("error", "section_unavailable"))[:128],
+                    "details": str(error.get("details", ""))[:256],
+                })
+    sections = payload.get("sections") or {}
+    partial = not bool(sections) or not all(sections.values()) or bool(errors)
+    # Canonical page fields; no copies under services.data or v2.strategy_analytics.
     return {
-        "ok": v2_error is None,
-        "partial": len(errors) > 0,
+        "ok": not partial, "partial": partial,
         "strategy_analytics_page_v2_version": STRATEGY_ANALYTICS_PAGE_V2_VERSION,
-        "account_id": account_id,
-        "generated_at": iso_now(),
-        "summary": (v2_payload.get("trade_summary") or v2_payload.get("summary")) if isinstance(v2_payload, dict) else None,
-        "score_buckets": _list(v2_payload, "score_buckets"),
-        "symbols": _list(v2_payload, "symbols"),
-        "holding_times": _section(v2_payload, "holding_times"),
-        "exit_outcomes": _section(v2_payload, "exit_outcomes"),
-        "fee_pressure": _section(v2_payload, "fee_pressure"),
+        "account_id": account_id, "generated_at": iso_now(),
+        "summary": payload.get("summary"),
+        "score_buckets": payload.get("score_buckets") or [],
+        "symbols": payload.get("symbols") or [],
+        "holding_times": payload.get("holding_times") or {"summary": None, "items": []},
+        "exit_outcomes": payload.get("exit_outcomes") or {"summary": None, "items": []},
+        "fee_pressure": payload.get("fee_pressure") or {"summary": None, "items": []},
+        "account_balance_pnl": payload.get("account_balance_pnl"),
+        "sections": sections,
+        "sample": payload.get("sample"),
+        "score_attribution": payload.get("score_attribution"),
         "v2": {
-            "strategy_analytics": v2_payload,
-            "trade_summary": v2_payload.get("trade_summary") if isinstance(v2_payload, dict) else None,
-            "decision_summary": v2_payload.get("decision_summary") if isinstance(v2_payload, dict) else None,
-            "regimes": v2_payload.get("regimes") if isinstance(v2_payload, dict) else [],
-            "setups": v2_payload.get("setups") if isinstance(v2_payload, dict) else [],
-            "score_components": v2_payload.get("score_components") if isinstance(v2_payload, dict) else None,
-            "risk_rejections": v2_payload.get("risk_rejections") if isinstance(v2_payload, dict) else None,
-            "positions": v2_payload.get("positions") if isinstance(v2_payload, dict) else None,
-            "position_source_error": v2_payload.get("position_source_error") if isinstance(v2_payload, dict) else None,
-            "pnl_convention": v2_payload.get("pnl_convention") if isinstance(v2_payload, dict) else None,
+            "decision_summary": payload.get("decision_summary"),
+            "regimes": payload.get("regimes") or [],
+            "setups": payload.get("setups") or [],
+            "score_components": payload.get("score_components"),
+            "risk_rejections": payload.get("risk_rejections"),
+            "positions": payload.get("positions"),
+            "pnl_convention": payload.get("pnl_convention"),
         },
-        "services": {
-            "strategy_analytics_v2": _service_block(v2_payload, v2_error),
-        },
+        "services": {"strategy_analytics_v2": {"ok": not partial, "error": errors[0] if errors else None}},
         "errors": errors,
     }

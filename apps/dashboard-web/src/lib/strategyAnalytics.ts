@@ -67,7 +67,10 @@ function normalizeScoreBuckets(rows: ScoreBucketRow[]): ScoreBucketRow[] {
     ["70-74", 2],
     ["75-79", 3],
     ["80-84", 4],
+    ["85-89", 5],
     ["85+", 5],
+    ["90+", 6],
+    ["unknown", 7],
   ]);
 
   return rows

@@ -52,6 +52,8 @@ export default function RecentClosedPositionsPanel({
             >
               <div>
                 <div className="font-semibold text-white">{trade.symbol}</div>
+                <div className="mt-1 text-[10px] text-white/50">Acct #{trade.account_id ?? "—"} · Trade #{trade.trade_id}</div>
+                <div className="text-[10px] text-white/50">Position {trade.position_id == null ? "unlinked" : `#${trade.position_id}`}</div>
                 <div className="mt-1 inline-flex rounded-full px-2 py-1 text-[11px] bg-white/10 text-white/70">
                   {trade.direction}
                 </div>

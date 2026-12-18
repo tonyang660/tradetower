@@ -4,7 +4,7 @@ from typing import Any
 
 from db import get_conn
 
-POSITION_LIFECYCLE_VERSION = "dp1a_bounded_position_lifecycle"
+POSITION_LIFECYCLE_VERSION = "dp1b_account_bound_position_lifecycle"
 PREVIEW_LIMIT = 80
 MAX_PAGE_SIZE = 100
 MAX_OFFSET = 10000
@@ -30,6 +30,20 @@ MANAGEMENT_MATCH = """
                ee.payload_json->'decision'->>'position_id'
         )
     ))
+"""
+
+# Reject ledger rows with conflicting actual order or execution ownership.
+# Missing legacy links remain allowed; there is no symbol-only reconstruction.
+LEDGER_OWNERSHIP = """
+    NOT EXISTS (
+        SELECT 1 FROM orders o WHERE o.order_id = pe.order_id
+        AND (o.account_id <> pe.account_id
+             OR (o.linked_position_id IS NOT NULL AND o.linked_position_id <> pe.position_id))
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM execution_reports er_owner WHERE er_owner.execution_id = pe.execution_id
+        AND er_owner.account_id <> pe.account_id
+    )
 """
 
 LEDGER_DETAIL_KEYS = (
@@ -66,6 +80,7 @@ def _event(row: tuple) -> dict[str, Any]:
         "event_type": row[4],
         "price": _number(row[5]),
         "details": row[6] or {},
+        "account_id": int(row[7]),
     }
 
 
@@ -99,12 +114,13 @@ def build_recent_position_lifecycles(account_id: int, limit: int = 10) -> dict[s
         items = [_position(row) for row in cur.fetchall()]
         if items:
             cur.execute(f"""
-                SELECT 'position_events', position_event_id, position_id,
-                       event_timestamp, event_type, price,
-                       {_compact_json("details_json", LEDGER_DETAIL_KEYS)}
-                FROM position_events
-                WHERE account_id = %s AND position_id = ANY(%s)
-                ORDER BY event_timestamp DESC NULLS LAST, position_event_id DESC
+                SELECT 'position_events', pe.position_event_id, pe.position_id,
+                       pe.event_timestamp, pe.event_type, pe.price,
+                       {_compact_json("pe.details_json", LEDGER_DETAIL_KEYS)}, pe.account_id
+                FROM position_events pe
+                WHERE pe.account_id = %s AND pe.position_id = ANY(%s)
+                  AND {LEDGER_OWNERSHIP}
+                ORDER BY pe.event_timestamp DESC NULLS LAST, pe.position_event_id DESC
                 LIMIT %s
             """, (account_id, [item["position_id"] for item in items], PREVIEW_LIMIT + 1))
             rows = cur.fetchall()
@@ -175,9 +191,10 @@ def build_position_lifecycle(account_id: int, position_id: int, limit: int = 50,
                 SELECT 'position_events'::text AS source, pe.position_event_id::bigint AS event_id,
                        pe.position_id, pe.event_timestamp AS event_time, pe.event_type,
                        pe.price::numeric AS price,
-                       {_compact_json("pe.details_json", LEDGER_DETAIL_KEYS)} AS details
+                       {_compact_json("pe.details_json", LEDGER_DETAIL_KEYS)} AS details, pe.account_id
                 FROM position_events pe
                 WHERE pe.account_id = %(account_id)s AND pe.position_id = %(position_id)s
+                  AND {LEDGER_OWNERSHIP}
                 UNION ALL
                 SELECT 'execution_reports', er.execution_id::bigint, %(position_id)s::integer,
                        {timestamp}, er.execution_type, er.fill_price::numeric,
@@ -185,23 +202,24 @@ def build_position_lifecycle(account_id: int, position_id: int, limit: int = 50,
                            'side', {side}, 'filled_size', er.filled_size,
                            'fee_paid', er.fee_paid, 'slippage_bps', er.slippage_bps,
                            'notes', left(({raw})->>'notes', 256)
-                       ))
+                       )), er.account_id
                 FROM execution_reports er
                 WHERE er.account_id = %(account_id)s AND EXISTS (
                     SELECT 1 FROM position_events pe
                     WHERE pe.account_id = %(account_id)s AND pe.position_id = %(position_id)s
                       AND pe.execution_id = er.execution_id
+                      AND {LEDGER_OWNERSHIP}
                 )
                 UNION ALL
                 SELECT 'evaluator_events', ee.id::bigint, %(position_id)s::integer,
                        ee.event_time, ee.event_type, NULL::numeric,
-                       {_compact_json("ee.payload_json", MANAGEMENT_DETAIL_KEYS)}
+                       {_compact_json("ee.payload_json", MANAGEMENT_DETAIL_KEYS)}, ee.account_id
                 FROM evaluator_events ee
                 WHERE ee.account_id = %(account_id)s
                   AND ee.event_family = 'position_management'
                   AND {MANAGEMENT_MATCH}
             )
-            SELECT source, event_id, position_id, event_time, event_type, price, details
+            SELECT source, event_id, position_id, event_time, event_type, price, details, account_id
             FROM timeline
             ORDER BY event_time DESC NULLS LAST, source DESC, event_id DESC
             LIMIT %(limit)s OFFSET %(offset)s
@@ -231,10 +249,11 @@ def get_raw_lifecycle_event(account_id: int, position_id: int, source: str, even
         if _find_position(cur, account_id, position_id) is None:
             return {"ok": False, "error": "position_not_found"}
         if source == "position_events":
-            sql = """
-                SELECT left(COALESCE(pe.details_json, '{}'::jsonb)::text, %(cap)s)
+            sql = f"""
+                SELECT left(COALESCE(pe.details_json, '{{}}'::jsonb)::text, %(cap)s)
                 FROM position_events pe WHERE pe.account_id = %(account_id)s
                 AND pe.position_id = %(position_id)s AND pe.position_event_id = %(event_id)s
+                AND {LEDGER_OWNERSHIP}
             """
         elif source == "execution_reports":
             _, _, raw = _execution_columns(cur)
@@ -245,6 +264,7 @@ def get_raw_lifecycle_event(account_id: int, position_id: int, source: str, even
                     SELECT 1 FROM position_events pe
                     WHERE pe.account_id = %(account_id)s AND pe.position_id = %(position_id)s
                     AND pe.execution_id = er.execution_id
+                    AND {LEDGER_OWNERSHIP}
                 )
             """
         elif source == "evaluator_events":

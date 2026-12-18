@@ -5,8 +5,26 @@ from datetime import datetime
 from typing import Any
 
 from db import get_conn
+from analytics_read_budget import prepare_analytics_read
+from strategy_score_attribution import resolve_trade_scores, attribution_metadata
 
-STRATEGY_ANALYTICS_V2_VERSION = "hotfix21_account_balances_pnl_source_of_truth"
+STRATEGY_ANALYTICS_V2_VERSION = "dp1b_bounded_strategy_attribution"
+DEFAULT_LIMIT = 500
+MAX_LIMIT = 2000
+MAX_CYCLE_LIMIT = 200
+
+
+def bounded_limit(limit: int | None) -> int:
+    value = DEFAULT_LIMIT if limit is None else limit
+    if not 1 <= value <= MAX_LIMIT:
+        raise ValueError("invalid_strategy_limit")
+    return value
+
+
+def bounded_cycle_limit(limit: int) -> int:
+    if not 1 <= limit <= MAX_CYCLE_LIMIT:
+        raise ValueError("invalid_cycle_limit")
+    return limit
 
 
 def _to_float(value: Any, default: float | None = 0.0) -> float | None:
@@ -92,6 +110,7 @@ def _score_bucket(score: Any) -> str:
 def fetch_account_balance_pnl(account_id: int) -> dict[str, Any] | None:
     with get_conn() as conn:
         with conn.cursor() as cur:
+            prepare_analytics_read(cur)
             cur.execute(
                 """
                 SELECT
@@ -147,95 +166,67 @@ def apply_account_balance_pnl_to_trade_summary(summary: dict[str, Any], account_
 
 
 def fetch_decision_rows(account_id: int, limit: int | None = None) -> list[dict[str, Any]]:
-    # The deployed schema has no decision_timestamp column.
-    # cycle_id is an ISO timestamp string, e.g. 2026-07-19T05:25:08.064634Z.
-    sql = """
-        SELECT
-            cycle_id,
-            account_id,
-            symbol,
-            candidate_score,
-            candidate_bias,
-            candidate_reasons_json,
-            candidate_sub_scores_json,
-            strategy_regime,
-            strategy_macro_bias,
-            strategy_setup_confidence,
-            strategy_decision_confidence,
-            best_strategy_candidate,
-            best_strategy_score,
-            strategy_reason_tags_json,
-            final_decision,
-            risk_approved,
-            guardian_allowed,
-            paper_submitted,
-            filled
-        FROM evaluator_decision_history
-        WHERE account_id = %s
-        ORDER BY id DESC
-    """
-    params: list[Any] = [account_id]
-    if limit is not None:
-        sql += " LIMIT %s"
-        params.append(limit)
+    # Funnel/regime/setup analytics use only these scalar columns and a bounded
+    # sample. Full decision JSON never crosses into Python for these summaries.
+    limit = bounded_limit(limit)
+    with get_conn() as conn, conn.cursor() as cur:
+        prepare_analytics_read(cur)
+        cur.execute(
+            """
+            SELECT account_id, symbol, candidate_score, strategy_regime,
+                   best_strategy_candidate, best_strategy_score, final_decision,
+                   risk_approved, guardian_allowed, paper_submitted, filled
+            FROM evaluator_decision_history
+            WHERE account_id = %s
+            ORDER BY id DESC LIMIT %s
+            """, (account_id, limit)
+        )
+        rows = cur.fetchall()
+    return [{
+        "account_id": int(row[0]), "symbol": row[1],
+        "candidate_score": _to_float(row[2], None), "strategy_regime": row[3],
+        "best_strategy_candidate": row[4], "best_strategy_score": _to_float(row[5], None),
+        "final_decision": row[6], "risk_approved": row[7],
+        "guardian_allowed": row[8], "paper_submitted": row[9], "filled": row[10],
+    } for row in rows]
 
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(sql, params)
-            rows = cur.fetchall()
-
-    items = []
-    for row in rows:
-        cycle_id = row[0]
-        items.append({
-            "cycle_id": cycle_id,
-            "decision_timestamp": cycle_id,
-            "account_id": int(row[1]),
-            "symbol": row[2],
-            "candidate_score": _to_float(row[3], None),
-            "candidate_bias": row[4],
-            "candidate_reasons": row[5] or [],
-            "candidate_sub_scores": row[6] or {},
-            "strategy_regime": row[7],
-            "strategy_macro_bias": row[8],
-            "strategy_setup_confidence": _to_float(row[9], None),
-            "strategy_decision_confidence": _to_float(row[10], None),
-            "best_strategy_candidate": row[11],
-            "best_strategy_score": _to_float(row[12], None),
-            "strategy_reason_tags": row[13] or [],
-            "final_decision": row[14],
-            "risk_approved": row[15],
-            "guardian_allowed": row[16],
-            "paper_submitted": row[17],
-            "filled": row[18],
-        })
-    return items
 
 def fetch_cycle_summaries(account_id: int, limit: int = 100) -> list[dict[str, Any]]:
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT cycle_id, summary_json
-                FROM evaluator_cycle_history
-                WHERE account_id = %s
-                ORDER BY completed_at DESC NULLS LAST, started_at DESC
+    limit = bounded_cycle_limit(limit)
+    with get_conn() as conn, conn.cursor() as cur:
+        prepare_analytics_read(cur)
+        cur.execute(
+            """
+            WITH recent AS MATERIALIZED (
+                SELECT cycle_id, summary_json, completed_at, started_at
+                FROM evaluator_cycle_history WHERE account_id = %s
+                ORDER BY completed_at DESC NULLS LAST, started_at DESC, cycle_id DESC
                 LIMIT %s
-                """,
-                (account_id, limit),
             )
-            rows = cur.fetchall()
-
-    return [{"cycle_id": row[0], "summary": row[1] or {}} for row in rows]
-
+            SELECT cycle_id,
+                   summary_json->'strategy_engine'->'results',
+                   summary_json->'risk_engine'->'results'
+            FROM recent
+            ORDER BY completed_at DESC NULLS LAST, started_at DESC, cycle_id DESC
+            """, (account_id, limit)
+        )
+        rows = cur.fetchall()
+    return [{
+        "cycle_id": row[0],
+        "summary": {
+            "strategy_engine": {"results": row[1] if isinstance(row[1], list) else []},
+            "risk_engine": {"results": row[2] if isinstance(row[2], list) else []},
+        },
+    } for row in rows]
 
 def fetch_position_items_from_performance_v2(account_id: int, limit: int | None = None) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     try:
         from performance_v2 import build_position_performance
 
-        payload = build_position_performance(account_id, limit)
+        payload = build_position_performance(account_id, bounded_limit(limit))
         items = payload.get("items") if isinstance(payload, dict) else None
-        if isinstance(items, list):
+        if (isinstance(items, list) and payload.get("account_id") == account_id
+            and all(item.get("account_id") == account_id for item in items)):
             return items, None
 
         return [], {
@@ -245,7 +236,7 @@ def fetch_position_items_from_performance_v2(account_id: int, limit: int | None 
     except Exception as exc:
         return [], {
             "error": "performance_v2_position_items_failed",
-            "details": str(exc),
+            "details": str(exc)[:256],
         }
 
 def summarize_decision_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -358,13 +349,13 @@ def risk_rejection_summary(risk_results: list[dict[str, Any]]) -> dict[str, Any]
     by_reason: dict[str, int] = defaultdict(int)
     by_symbol: dict[str, int] = defaultdict(int)
     rejected = []
+    rejection_count = 0
 
     for item in risk_results:
         approved = bool(item.get("approved", item.get("risk_decision") == "approved"))
         if approved:
             continue
 
-        rejected.append(item)
         symbol = str(item.get("symbol") or "unknown").upper()
         by_symbol[symbol] += 1
 
@@ -374,14 +365,21 @@ def risk_rejection_summary(risk_results: list[dict[str, Any]]) -> dict[str, Any]
         if not reasons:
             reasons = ["unknown"]
 
-        for reason in reasons:
-            by_reason[str(reason)] += 1
+        rejection_count += 1
+        if not isinstance(reasons, list):
+            reasons = ["unknown"]
+        reason_labels = [str(reason)[:128] for reason in reasons]
+        for reason in reason_labels:
+            by_reason[reason] += 1
+        if len(rejected) < 100:
+            rejected.append({"cycle_id": item.get("cycle_id"), "symbol": symbol,
+                             "approved": False, "reason_codes": reason_labels[:20]})
 
     return {
-        "rejections": len(rejected),
+        "rejections": rejection_count,
         "by_reason": dict(sorted(by_reason.items(), key=lambda x: x[1], reverse=True)),
         "by_symbol": dict(sorted(by_symbol.items(), key=lambda x: x[1], reverse=True)),
-        "items": rejected[:100],
+        "items": rejected,
     }
 
 
@@ -399,69 +397,6 @@ def _hold_minutes(item: dict[str, Any]) -> float | None:
     except Exception:
         return None
 
-
-def _score_from_decision(row: dict[str, Any]) -> float | None:
-    # Strategy Analytics score buckets must represent the actual strategy trade
-    # score, not the earlier candidate/filter score. candidate_score can be below
-    # the trade threshold because it is used to decide whether a symbol should be
-    # preserved for strategy review.
-    for key in (
-        "best_strategy_score",
-        "strategy_decision_confidence",
-        "strategy_setup_confidence",
-    ):
-        value = _to_float(row.get(key), None)
-        if value is not None:
-            return value
-    return None
-
-
-def _is_trade_like_decision(row: dict[str, Any]) -> bool:
-    final_decision = str(row.get("final_decision") or "").strip().lower()
-    return (
-        row.get("paper_submitted") is True
-        or row.get("filled") is True
-        or final_decision in {"trade", "paper_submitted", "submitted", "approved"}
-    )
-
-
-def _trade_score_for_item(item: dict[str, Any], decisions: list[dict[str, Any]]) -> float | None:
-    symbol = str(item.get("symbol") or "").upper()
-    opened_at = _parse_dt(item.get("opened_at"))
-
-    candidates = []
-
-    for index, row in enumerate(decisions):
-        if str(row.get("symbol") or "").upper() != symbol:
-            continue
-        if not _is_trade_like_decision(row):
-            continue
-
-        score = _score_from_decision(row)
-        if score is None:
-            continue
-
-        decision_time = _parse_dt(row.get("decision_timestamp"))
-
-        # If we have both timestamps, only use decisions at/before position open.
-        # Do not use future same-symbol rows; they are unrelated later decisions.
-        if opened_at is not None and decision_time is not None and decision_time > opened_at:
-            continue
-
-        candidates.append((decision_time, -index, row))
-
-    if not candidates:
-        return None
-
-    candidates.sort(
-        key=lambda pair: (
-            pair[0] is not None,
-            pair[0] or datetime.min,
-            pair[1],
-        ),
-        reverse=True,
-    )
-    return _score_from_decision(candidates[0][2])
 
 def _trade_stats(items: list[dict[str, Any]]) -> dict[str, Any]:
     trades = len(items)
@@ -482,12 +417,12 @@ def _trade_stats(items: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def build_strategy_trade_summary_v2(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> dict[str, Any]:
+def build_strategy_trade_summary_v2(items: list[dict[str, Any]], scores_by_position: dict[int, float]) -> dict[str, Any]:
     closed = _closed_position_items(items)
     stats = _trade_stats(closed)
 
     scores = [
-        score for score in (_trade_score_for_item(item, decisions) for item in closed)
+        score for score in (scores_by_position.get(item["position_id"]) for item in closed)
         if score is not None
     ]
 
@@ -517,12 +452,12 @@ def build_strategy_trade_summary_v2(items: list[dict[str, Any]], decisions: list
     }
 
 
-def build_strategy_score_buckets_v2(items: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def build_strategy_score_buckets_v2(items: list[dict[str, Any]], scores_by_position: dict[int, float]) -> list[dict[str, Any]]:
     closed = _closed_position_items(items)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
     for item in closed:
-        score = _trade_score_for_item(item, decisions)
+        score = scores_by_position.get(item["position_id"])
         grouped[_score_bucket(score)].append(item)
 
     order = {"unknown": -1, "<60": 0, "60-69": 1, "70-74": 2, "75-79": 3, "80-84": 4, "85-89": 5, "90+": 6}
@@ -710,8 +645,9 @@ def build_exit_outcomes_v2(items: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def build_fee_pressure_v2(items: list[dict[str, Any]]) -> dict[str, Any]:
-    symbols = build_strategy_symbols_v2(items)
+def build_fee_pressure_v2(items: list[dict[str, Any]], symbols=None) -> dict[str, Any]:
+    if symbols is None:
+        symbols = build_strategy_symbols_v2(items)
     total_fees = sum(_to_float(row.get("total_fees")) for row in symbols)
     gross = sum(_to_float(row.get("gross_pnl")) for row in symbols)
     trades = sum(int(row.get("trades") or 0) for row in symbols)
@@ -748,166 +684,168 @@ def build_fee_pressure_v2(items: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def get_strategy_analytics_v2_summary(account_id: int, limit: int | None = None) -> dict[str, Any]:
-    # Position limit controls closed trades included in analytics.
-    # Decision rows must not use that same limit, because the matching entry
-    # decision may be older than the newest N decision rows.
-    decision_rows_for_attribution = fetch_decision_rows(account_id, None)
-    decision_rows_for_funnel = fetch_decision_rows(account_id, limit)
-
-    position_items, position_error = fetch_position_items_from_performance_v2(account_id, limit)
-    account_balance_pnl = fetch_account_balance_pnl(account_id)
-    trade_summary = apply_account_balance_pnl_to_trade_summary(
-        build_strategy_trade_summary_v2(position_items, decision_rows_for_attribution),
-        account_balance_pnl,
-    )
-    return {
-        "ok": position_error is None,
-        "strategy_analytics_v2_version": STRATEGY_ANALYTICS_V2_VERSION,
-        "account_id": account_id,
-        "summary": trade_summary,
-        "account_balance_pnl": account_balance_pnl,
-        "decision_summary": summarize_decision_rows(decision_rows_for_funnel),
-        "position_source_error": position_error,
-        "score_attribution": {
-            "decision_rows_scanned": len(decision_rows_for_attribution),
-            "position_limit": limit,
-            "note": "Decision history is uncapped for score attribution so older entry decisions can be matched to recent closed positions.",
-        },
-    }
-
-def get_strategy_analytics_v2_regimes(account_id: int, limit: int | None = None) -> dict[str, Any]:
-    rows = fetch_decision_rows(account_id, limit)
-    return {
-        "ok": True,
-        "strategy_analytics_v2_version": STRATEGY_ANALYTICS_V2_VERSION,
-        "account_id": account_id,
-        "items": group_rows(rows, lambda row: _regime_bucket(row.get("strategy_regime"))),
-    }
+def _error(source: str, exc: Exception | str) -> dict[str, Any]:
+    return {"source": source, "error": str(exc)[:256]}
 
 
-def get_strategy_analytics_v2_setups(account_id: int, limit: int | None = None) -> dict[str, Any]:
-    rows = fetch_decision_rows(account_id, limit)
-    return {
-        "ok": True,
-        "strategy_analytics_v2_version": STRATEGY_ANALYTICS_V2_VERSION,
-        "account_id": account_id,
-        "items": group_rows(rows, lambda row: _normalize_strategy_name(row.get("best_strategy_candidate"))),
-        "note": "best_strategy_candidate is normalized into trend_following / mean_reversion where possible.",
-    }
+def _capture(source, func, errors, fallback=None):
+    try:
+        return func()
+    except Exception as exc:
+        errors.append(_error(source, exc))
+        return fallback
 
 
-def get_strategy_analytics_v2_score_buckets(account_id: int, limit: int | None = None) -> dict[str, Any]:
-    # Do not cap decision rows for trade-score attribution.
-    decision_rows_for_attribution = fetch_decision_rows(account_id, None)
-    position_items, position_error = fetch_position_items_from_performance_v2(account_id, limit)
-    return {
-        "ok": position_error is None,
-        "strategy_analytics_v2_version": STRATEGY_ANALYTICS_V2_VERSION,
-        "account_id": account_id,
-        "items": build_strategy_score_buckets_v2(position_items, decision_rows_for_attribution),
-        "position_source_error": position_error,
-        "score_attribution": {
-            "decision_rows_scanned": len(decision_rows_for_attribution),
-            "position_limit": limit,
-        },
-    }
-
-def get_strategy_analytics_v2_symbols(account_id: int, limit: int | None = None) -> dict[str, Any]:
-    position_items, position_error = fetch_position_items_from_performance_v2(account_id, limit)
-    return {
-        "ok": position_error is None,
-        "strategy_analytics_v2_version": STRATEGY_ANALYTICS_V2_VERSION,
-        "account_id": account_id,
-        "items": build_strategy_symbols_v2(position_items),
-        "position_source_error": position_error,
-    }
-
-
-def get_strategy_analytics_v2_score_components(account_id: int, cycle_limit: int = 100) -> dict[str, Any]:
-    cycles = fetch_cycle_summaries(account_id, cycle_limit)
-    strategy_results = extract_strategy_results_from_cycles(cycles)
-    return {
-        "ok": True,
-        "strategy_analytics_v2_version": STRATEGY_ANALYTICS_V2_VERSION,
-        "account_id": account_id,
-        "cycle_count": len(cycles),
-        "strategy_result_count": len(strategy_results),
-        "score_components": score_component_summary(strategy_results),
-    }
-
-
-def get_strategy_analytics_v2_risk_rejections(account_id: int, cycle_limit: int = 100) -> dict[str, Any]:
-    cycles = fetch_cycle_summaries(account_id, cycle_limit)
-    risk_results = extract_risk_results_from_cycles(cycles)
-    return {
-        "ok": True,
-        "strategy_analytics_v2_version": STRATEGY_ANALYTICS_V2_VERSION,
-        "account_id": account_id,
-        "cycle_count": len(cycles),
-        "risk_result_count": len(risk_results),
-        "risk_rejections": risk_rejection_summary(risk_results),
-    }
+def _positions_and_scores(account_id, limit, errors):
+    items, position_error = fetch_position_items_from_performance_v2(account_id, limit)
+    if position_error:
+        errors.append({"source": "position_outcomes", **position_error})
+        return None, {}, attribution_metadata([], {}, limit, "position_source_unavailable"), position_error
+    ids = [int(item["position_id"]) for item in _closed_position_items(items)]
+    scores = _capture("score_attribution", lambda: resolve_trade_scores(account_id, ids), errors)
+    metadata = attribution_metadata(ids, scores or {}, limit, "score_attribution_failed" if scores is None else None)
+    return items, scores or {}, metadata, None
 
 
 def get_strategy_analytics_v2_bundle(account_id: int, limit: int | None = None, cycle_limit: int = 100) -> dict[str, Any]:
-    # Use two decision sets:
-    # - limited decisions for decision/funnel analytics
-    # - uncapped decisions for score attribution to closed positions
-    #
-    # The dashboard passes limit=500. That is fine for the decision summary, but
-    # it can exclude the original trade decision row for a position if many
-    # evaluator rows were written after entry. Score matching must therefore be
-    # uncapped.
-    decision_rows_for_funnel = fetch_decision_rows(account_id, limit)
-    decision_rows_for_attribution = fetch_decision_rows(account_id, None)
+    limit = bounded_limit(limit)
+    cycle_limit = bounded_cycle_limit(cycle_limit)
+    errors = []
+    # Retrieve the authoritative account totals and bounded position sample first.
+    balance = _capture("account_balance", lambda: fetch_account_balance_pnl(account_id), errors)
+    if balance is None and not any(e["source"] == "account_balance" for e in errors):
+        errors.append(_error("account_balance", "account_balance_not_found"))
+    decisions = _capture("decision_analytics", lambda: fetch_decision_rows(account_id, limit), errors)
+    items, scores, attribution, position_error = _positions_and_scores(account_id, limit, errors)
+    cycles = _capture("cycle_analytics", lambda: fetch_cycle_summaries(account_id, cycle_limit), errors)
 
-    position_items, position_error = fetch_position_items_from_performance_v2(account_id, limit)
+    trade_summary = None
+    symbols = []
+    score_buckets = []
+    holding_times = None
+    exit_outcomes = None
+    fee_pressure = None
+    if items is not None:
+        trade_summary = build_strategy_trade_summary_v2(items, scores)
+        trade_summary = apply_account_balance_pnl_to_trade_summary(trade_summary, balance)
+        trade_summary["pnl_source"] = "account_balances" if balance is not None else "position_sample"
+        if attribution["error"] is None:
+            score_buckets = build_strategy_score_buckets_v2(items, scores)
+        symbols = build_strategy_symbols_v2(items)
+        holding_times = build_holding_times_v2(items)
+        exit_outcomes = build_exit_outcomes_v2(items)
+        fee_pressure = build_fee_pressure_v2(items, symbols)
 
-    account_balance_pnl = fetch_account_balance_pnl(account_id)
-    trade_summary = apply_account_balance_pnl_to_trade_summary(
-        build_strategy_trade_summary_v2(position_items, decision_rows_for_attribution),
-        account_balance_pnl,
-    )
-    score_buckets = build_strategy_score_buckets_v2(position_items, decision_rows_for_attribution)
-    symbols = build_strategy_symbols_v2(position_items)
-    holding_times = build_holding_times_v2(position_items)
-    exit_outcomes = build_exit_outcomes_v2(position_items)
-    fee_pressure = build_fee_pressure_v2(position_items)
-
+    sections = {
+        "position_outcomes": items is not None,
+        "score_attribution": items is not None and attribution["error"] is None,
+        "account_balance": balance is not None,
+        "decision_analytics": decisions is not None,
+        "cycle_analytics": cycles is not None,
+    }
+    # If only account balance is available, still distinguish actual balance data
+    # from an unavailable position sample; no zero-trade summary is synthesized.
     return {
-        "ok": position_error is None,
+        "ok": all(sections.values()),
+        "partial": not all(sections.values()),
         "strategy_analytics_v2_version": STRATEGY_ANALYTICS_V2_VERSION,
         "account_id": account_id,
         "summary": trade_summary,
-        "trade_summary": trade_summary,
-        "account_balance_pnl": account_balance_pnl,
-        "decision_summary": summarize_decision_rows(decision_rows_for_funnel),
-        "regimes": get_strategy_analytics_v2_regimes(account_id, limit)["items"],
-        "setups": get_strategy_analytics_v2_setups(account_id, limit)["items"],
+        "trade_summary": trade_summary,  # compatibility for direct evaluator consumers
+        "account_balance_pnl": balance,
+        "decision_summary": summarize_decision_rows(decisions) if decisions is not None else None,
+        "regimes": group_rows(decisions, lambda row: _regime_bucket(row.get("strategy_regime"))) if decisions is not None else [],
+        "setups": group_rows(decisions, lambda row: _normalize_strategy_name(row.get("best_strategy_candidate"))) if decisions is not None else [],
         "score_buckets": score_buckets,
         "symbols": symbols,
         "holding_times": holding_times,
         "exit_outcomes": exit_outcomes,
         "fee_pressure": fee_pressure,
-        "score_components": get_strategy_analytics_v2_score_components(account_id, cycle_limit)["score_components"],
-        "risk_rejections": get_strategy_analytics_v2_risk_rejections(account_id, cycle_limit)["risk_rejections"],
-        "positions": {
-            "count": len(position_items),
-            "closed_count": len(_closed_position_items(position_items)),
-        },
+        "score_components": score_component_summary(extract_strategy_results_from_cycles(cycles)) if cycles is not None else None,
+        "risk_rejections": risk_rejection_summary(extract_risk_results_from_cycles(cycles)) if cycles is not None else None,
+        "positions": {"count": len(items), "closed_count": len(_closed_position_items(items))} if items is not None else None,
         "position_source_error": position_error,
-        "score_attribution": {
-            "decision_rows_scanned": len(decision_rows_for_attribution),
-            "decision_summary_rows_scanned": len(decision_rows_for_funnel),
+        "score_attribution": attribution,
+        "sample": {
             "position_limit": limit,
-            "note": "Decision history is uncapped for trade-score attribution. The page limit only caps positions and decision-summary rows.",
+            "decision_limit": limit,
+            "decision_rows": len(decisions) if decisions is not None else None,
+            "cycle_limit": cycle_limit,
+            "cycle_rows": len(cycles) if cycles is not None else None,
+            "pnl_scope": "account_balances" if balance is not None else "bounded_position_sample",
         },
+        "sections": sections,
+        "errors": errors,
         "pnl_convention": {
-            "source": "account_balances for top-line pnl; Performance V2 position items for attribution tables",
+            "source": "account_balances for top-line pnl when available; bounded Performance V2 position sample for attribution tables",
             "gross_pnl": "account_balances.realized_pnl",
             "net_pnl": "account_balances.realized_pnl - account_balances.fees_paid_total",
             "fees": "account_balances.fees_paid_total",
         },
     }
 
+
+def _base(account_id, **fields):
+    return {"ok": True, "account_id": account_id,
+            "strategy_analytics_v2_version": STRATEGY_ANALYTICS_V2_VERSION, **fields}
+
+
+def get_strategy_analytics_v2_summary(account_id: int, limit: int | None = None):
+    limit = bounded_limit(limit)
+    errors = []
+    items, scores, attribution, position_error = _positions_and_scores(account_id, limit, errors)
+    balance = _capture("account_balance", lambda: fetch_account_balance_pnl(account_id), errors)
+    decisions = _capture("decision_analytics", lambda: fetch_decision_rows(account_id, limit), errors)
+    summary = apply_account_balance_pnl_to_trade_summary(
+        build_strategy_trade_summary_v2(items, scores), balance
+    ) if items is not None else None
+    if summary is not None:
+        summary["pnl_source"] = "account_balances" if balance is not None else "position_sample"
+    result = _base(account_id, summary=summary, account_balance_pnl=balance,
+                   decision_summary=summarize_decision_rows(decisions) if decisions is not None else None,
+                   position_source_error=position_error, score_attribution=attribution, errors=errors)
+    result["ok"] = not errors
+    return result
+
+
+def get_strategy_analytics_v2_regimes(account_id: int, limit: int | None = None):
+    return _base(account_id, items=group_rows(fetch_decision_rows(account_id, limit),
+                                            lambda row: _regime_bucket(row.get("strategy_regime"))))
+
+
+def get_strategy_analytics_v2_setups(account_id: int, limit: int | None = None):
+    return _base(account_id, items=group_rows(fetch_decision_rows(account_id, limit),
+                                            lambda row: _normalize_strategy_name(row.get("best_strategy_candidate"))))
+
+
+def get_strategy_analytics_v2_score_buckets(account_id: int, limit: int | None = None):
+    limit = bounded_limit(limit)
+    errors = []
+    items, scores, attribution, position_error = _positions_and_scores(account_id, limit, errors)
+    result = _base(account_id,
+        items=build_strategy_score_buckets_v2(items, scores) if items is not None and not errors else [],
+        score_attribution=attribution, position_source_error=position_error, errors=errors)
+    result["ok"] = not errors
+    return result
+
+
+def get_strategy_analytics_v2_symbols(account_id: int, limit: int | None = None):
+    items, error = fetch_position_items_from_performance_v2(account_id, bounded_limit(limit))
+    result = _base(account_id, items=build_strategy_symbols_v2(items) if not error else [],
+                   position_source_error=error)
+    result["ok"] = error is None
+    return result
+
+
+def get_strategy_analytics_v2_score_components(account_id: int, cycle_limit: int = 100):
+    cycles = fetch_cycle_summaries(account_id, cycle_limit)
+    results = extract_strategy_results_from_cycles(cycles)
+    return _base(account_id, cycle_count=len(cycles), strategy_result_count=len(results),
+                 score_components=score_component_summary(results))
+
+
+def get_strategy_analytics_v2_risk_rejections(account_id: int, cycle_limit: int = 100):
+    cycles = fetch_cycle_summaries(account_id, cycle_limit)
+    results = extract_risk_results_from_cycles(cycles)
+    return _base(account_id, cycle_count=len(cycles), risk_result_count=len(results),
+                 risk_rejections=risk_rejection_summary(results))

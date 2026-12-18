@@ -51,7 +51,7 @@ function PositionsOrdersAccountPage({ accountId, accountName }: { accountId: num
     try {
       const result = await fetchPositionsOrdersV2(accountId, 20, 50, 10, controller.signal);
       if (request.current !== controller || controller.signal.aborted) return;
-      if (result.account_id !== accountId || result.positions_orders_v2_version !== "dp1a1_account_verified_positions_orders") {
+      if (result.account_id !== accountId || result.positions_orders_v2_version !== "dp1b_account_history_verified_positions_orders") {
         throw new Error("Account mismatch or incompatible dashboard API version.");
       }
       const rowGroups = [result.open_positions, result.recent_closed_positions,
@@ -59,6 +59,10 @@ function PositionsOrdersAccountPage({ accountId, accountName }: { accountId: num
       if (rowGroups.some(rows => !Array.isArray(rows) ||
         rows.some(row => Number(row.account_id) !== accountId))) {
         throw new Error("Account verification failed. Mismatched or missing row ownership; response rejected.");
+      }
+      if (result.recent_position_lifecycles.some(position => !Array.isArray(position.events) ||
+        position.events.some(event => event.account_id !== accountId || event.position_id !== position.position_id))) {
+        throw new Error("Position event ownership mismatch; response rejected.");
       }
       setPositionsOrdersV2(result);
       setError(null);

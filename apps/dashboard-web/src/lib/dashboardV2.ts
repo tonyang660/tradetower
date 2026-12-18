@@ -58,9 +58,9 @@ export function fetchPerformancePageV2(accountId = 1, limit = 500, equityLimit =
   );
 }
 
-export function fetchStrategyAnalyticsPageV2(accountId = 1, limit = 500, cycleLimit = 100) {
+export function fetchStrategyAnalyticsPageV2(accountId = 1, limit = 500, cycleLimit = 100, signal?: AbortSignal) {
   return getJson<StrategyAnalyticsPageV2Response>(
-    `/dashboard/v2/strategy-analytics-page?account_id=${accountId}&limit=${limit}&cycle_limit=${cycleLimit}`
+    `/dashboard/v2/strategy-analytics-page?account_id=${accountId}&limit=${limit}&cycle_limit=${cycleLimit}`, signal, "no-store"
   );
 }
 
