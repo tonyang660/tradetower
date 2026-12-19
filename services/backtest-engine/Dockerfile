@@ -12,5 +12,6 @@ COPY services/strategy-engine/app /app/production/strategy_engine
 COPY services/risk-engine/app /app/production/risk_engine
 COPY services/trade-guardian/app/near_tp_reversal_policy.py /app/production/trade_guardian/near_tp_reversal_policy.py
 ENV PYTHONUNBUFFERED=1
+ENV PYTHONFAULTHANDLER=1
 ENV PORT=8080
 CMD ["python", "/app/app/main.py"]

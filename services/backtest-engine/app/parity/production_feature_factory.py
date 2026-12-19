@@ -21,6 +21,8 @@ BACKTEST_PRODUCTION_FEATURE_ADAPTER_VERSION = "backtest_production_feature_facto
 BACKTEST_SHARED_FEATURE_COMPUTATION_VERSION = "exact_production_call_memoization_v1"
 PERSISTENT_FEATURE_CACHE_VERSION = "production_feature_block_cache_v1"
 
+_ADAPTER_INSTALL_LOCK = Lock()
+
 _active_shared_calculation: ContextVar[dict[str, Any] | None] = ContextVar(
     "backtest_active_shared_feature_calculation",
     default=None,
@@ -36,32 +38,35 @@ def _install_shared_calculation_adapter(factory) -> None:
     invoked again for the same candle frame in that block. ContextVar keeps
     caches isolated if callers explicitly enable multiple feature workers.
     """
-    if getattr(factory, "_backtest_shared_calculation_adapter", None) == BACKTEST_SHARED_FEATURE_COMPUTATION_VERSION:
-        return
+    with _ADAPTER_INSTALL_LOCK:
+        if getattr(factory, "_backtest_shared_calculation_adapter", None) == BACKTEST_SHARED_FEATURE_COMPUTATION_VERSION:
+            return
 
-    for function_name in ("compute_ema", "compute_rsi", "compute_atr", "compute_adx", "compute_macd"):
-        original = getattr(factory, function_name)
+        originals = {name: getattr(factory, name) for name in ("compute_ema", "compute_rsi", "compute_atr", "compute_adx", "compute_macd")}
+        if not all(callable(original) for original in originals.values()):
+            raise TypeError("production_feature_calculation_not_callable")
+        for function_name, original in originals.items():
 
-        def wrapper(*args, __name=function_name, __original=original, **kwargs):
-            active = _active_shared_calculation.get()
-            if active is None:
-                return __original(*args, **kwargs)
-            # Production uses each wrapped function with one candle close/frame
-            # per timeframe block. Parameters fully identify repeated calls
-            # inside that isolated context.
-            key = (__name, args[1:], tuple(sorted(kwargs.items())))
-            cached = active["values"].get(key)
-            if cached is not None:
-                active["hits"] += 1
-                return cached
-            result = __original(*args, **kwargs)
-            active["values"][key] = result
-            active["misses"] += 1
-            return result
+            def wrapper(*args, __name=function_name, __original=original, **kwargs):
+                active = _active_shared_calculation.get()
+                if active is None:
+                    return __original(*args, **kwargs)
+                # Production uses each wrapped function with one candle close/frame
+                # per timeframe block. Parameters fully identify repeated calls
+                # inside that isolated context.
+                key = (__name, args[1:], tuple(sorted(kwargs.items())))
+                cached = active["values"].get(key)
+                if cached is not None:
+                    active["hits"] += 1
+                    return cached
+                result = __original(*args, **kwargs)
+                active["values"][key] = result
+                active["misses"] += 1
+                return result
 
-        setattr(factory, function_name, wrapper)
+            setattr(factory, function_name, wrapper)
 
-    factory._backtest_shared_calculation_adapter = BACKTEST_SHARED_FEATURE_COMPUTATION_VERSION
+        factory._backtest_shared_calculation_adapter = BACKTEST_SHARED_FEATURE_COMPUTATION_VERSION
 
 
 @contextmanager

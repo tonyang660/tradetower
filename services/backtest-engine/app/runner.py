@@ -890,6 +890,8 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
             "config": config,
         }
     run_id = _create_run(config)
+    # Report the persistent run ID before any expensive initialization.
+    _emit_progress(progress_callback, status="running", run_id=run_id, progress_pct=0.0, message="Run record created")
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("UPDATE backtest_runs SET status='running', started_at=NOW() WHERE run_id=%s", (run_id,))
     _log(run_id, "BACKTEST_STARTED", "Backtest started.", config)
@@ -907,6 +909,7 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
     _log(run_id, "VOLATILITY_SPIKE_MODEL_INITIALIZED", "Volatility-spike exit model initialized.", volatility_spike_model_contract(config))
     _log(run_id, "POSITION_LIFECYCLE_LEDGER_INITIALIZED", "Position lifecycle ledger initialized.", lifecycle_ledger_contract())
 
+    _emit_progress(progress_callback, status="running", run_id=run_id, message="Checking historical dataset")
     feed = build_historical_feed(config)
     preflight = feed.preflight()
     _log(run_id, "DATA_PREFLIGHT", "Historical feed preflight completed.", preflight.to_dict(), "INFO" if preflight.ok else "ERROR")
@@ -966,7 +969,9 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
         cycle_timeframe=config["cycle_timeframe"],
     )
     if hasattr(feed, "bootstrap_history"):
+        _emit_progress(progress_callback, status="running", run_id=run_id, message="Loading historical candles and warmup")
         snapshot_builder.seed(feed.bootstrap_history())
+    _emit_progress(progress_callback, status="running", run_id=run_id, message="Initializing strategy and feature cache")
     strategy = build_strategy(config["strategy_name"], config)
     strategy_context = StrategyContext(run_config=config)
     cycle_count = 0

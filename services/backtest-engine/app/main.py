@@ -30,8 +30,8 @@ from result_api import (
     fetch_run_summary,
     fetch_trades,
 )
-from runner import list_runs, run_backtest, run_detail
-from backtest_async import start_backtest_job, get_backtest_job, cancel_backtest_job
+from runner import list_runs, run_detail
+from backtest_async import start_backtest_job, get_backtest_job, cancel_backtest_job, run_backtest_sync, get_backtest_runtime
 from backtest_analytics import fetch_backtest_analytics
 from backtest_chart_data import fetch_backtest_chart_data
 from research_analytics import fetch_backtest_research_analytics
@@ -256,6 +256,10 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
 
+        if parsed.path == "/backtests/runtime":
+            self._send_json(get_backtest_runtime())
+            return
+
         if parsed.path == "/backtests/progress":
             job_id = query.get("job_id", [""])[0]
             self._send_json(get_backtest_job(job_id))
@@ -466,7 +470,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "invalid_json"}, status=400)
                 return
 
-            self._send_json(start_backtest_job(payload))
+            result = start_backtest_job(payload)
+            status = 409 if result.get("error") == "backtest_already_running" else 200 if result.get("ok") else 400
+            self._send_json(result, status=status)
             return
 
         if parsed.path == "/backtests/cancel":
@@ -486,8 +492,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "invalid_json"}, status=400)
                 return
 
-            result = run_backtest(payload)
-            self._send_json(result, status=200 if result.get("ok") else 500)
+            result = run_backtest_sync(payload)
+            status = 409 if result.get("error") == "backtest_already_running" else 200 if result.get("ok") else 500
+            self._send_json(result, status=status)
             return
 
         self._send_json({"ok": False, "error": "not_found", "path": parsed.path}, status=404)

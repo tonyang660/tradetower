@@ -4,6 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from pathlib import Path
+import sys
+import time
+import resource
 from typing import Any
 
 from db import get_conn
@@ -83,11 +86,23 @@ def _read_storage(
             filters.append(("open_time", ">=", int(start_dt.timestamp() * 1000)))
         if end_dt is not None:
             filters.append(("open_time", "<=", int(end_dt.timestamp() * 1000)))
-        return pd.read_parquet(
+        # Retain the original range predicates and row conversion. Use serial
+        # Arrow decoding in the isolated worker to reduce native concurrency.
+        # The last START without DONE is useful if a native read crashes.
+        started = time.monotonic()
+        print(f"[backtest-parquet] START path={p} columns={columns} filters={filters}",
+              file=sys.stderr, flush=True)
+        rows = pd.read_parquet(
             p,
+            engine="pyarrow",
             columns=columns,
             filters=filters or None,
+            use_threads=False,
         ).to_dict(orient="records")
+        print(f"[backtest-parquet] DONE rows={len(rows)} seconds={time.monotonic()-started:.3f} "
+              f"peak_rss_mib={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024:.1f}",
+              file=sys.stderr, flush=True)
+        return rows
     if p.suffix == ".jsonl":
         import pandas as pd  # type: ignore
         return pd.read_json(p, lines=True).to_dict(orient="records")
