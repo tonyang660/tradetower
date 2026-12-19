@@ -1,7 +1,9 @@
 FROM python:3.12-slim
 WORKDIR /app
 COPY services/backtest-engine/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY services/backtest-engine/requirements.lock /app/requirements.lock
+RUN pip install --no-cache-dir -r /app/requirements.txt -r /app/requirements.lock
+RUN pip check
 COPY services/backtest-engine/app /app/app
 # Read-only production references copied into the backtest image. The adapters
 # under /app/app import these exact policy modules; production services and

@@ -13,6 +13,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any
 
+from backtest_storage import run_storage_status, runtime_environment
+
 # Spawn starts a fresh interpreter instead of forking a multithreaded HTTP
 # process that may already have imported pandas, Arrow or other native libraries.
 _CTX = mp.get_context("spawn")
@@ -225,7 +227,7 @@ def _monitor(job_id: str) -> None:
             detail = result.get("details") or result.get("error") or "unknown"
             if worker_signal:
                 detail = f"{worker_signal} (exitcode {exitcode})"
-            error = f"phase19c_hf1:{result.get('error')}: {detail}"
+            error = f"phase19c_hf2:{result.get('error')}: {detail}"
             result["incomplete_run_marked_failed"] = _mark_failed_record(run_id, error)
         except Exception as exc:
             # A DB outage must not hide the original failure or leave the
@@ -261,6 +263,12 @@ def start_backtest_job(payload: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": "backtest_already_running",
                     "active_job_id": _ACTIVE_JOB_ID,
                     "active_run_id": active.get("run_id")}
+        try:
+            storage = run_storage_status(payload.get("backtest_persistent_feature_cache_path"))
+        except Exception as exc:
+            return {"ok": False, "error": "backtest_storage_probe_failed", "details": str(exc)}
+        if storage["admission_blockers"]:
+            return {"ok": False, "error": "backtest_storage_admission_blocked", "storage": storage}
         job_id = uuid.uuid4().hex
         cancel_event = _CTX.Event()
         job = {
@@ -345,9 +353,14 @@ def get_backtest_runtime() -> dict[str, Any]:
     except Exception as exc:
         rows = []
         db_error = str(exc)
+    try:
+        storage = run_storage_status()
+    except Exception as exc:
+        storage = {"error": str(exc)}
     with _LOCK:
         active = _public(_JOBS[_ACTIVE_JOB_ID]) if _ACTIVE_JOB_ID else None
-        return {"ok": db_error is None, "version": "phase19c_hf1",
+        return {"ok": db_error is None, "version": "phase19c_hf2",
+                "storage": storage, "environment": runtime_environment(),
                 "worker_process_mode": "spawn", "engine_pid": os.getpid(),
                 "active_job": ({k: active.get(k) for k in ("job_id","run_id","status","worker_pid","current_status")} if active else None),
                 "incomplete_runs": rows, "db_error": db_error,

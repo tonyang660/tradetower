@@ -11,6 +11,7 @@ from strategies.registry import build_strategy
 from strategies.base import StrategyContext
 from strategies.validation import validate_strategy_run_config
 from db import get_conn
+from backtest_storage import RunStorageGuard, runtime_environment
 from historical_feed import build_historical_feed, parse_time
 from market_snapshot import MarketSnapshotBuilder
 from execution_timeline import normalize_execution_timeline_config, ensure_timeframes_for_timeline, virtual_execution_slots
@@ -889,12 +890,19 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
             "validation": strategy_validation,
             "config": config,
         }
+    storage_guard = RunStorageGuard(config.get("backtest_persistent_feature_cache_path"))
+    storage = storage_guard.check(force=True)
+    if storage["admission_blockers"]:
+        return {"ok": False, "error": "backtest_storage_admission_blocked", "storage": storage}
     run_id = _create_run(config)
     # Report the persistent run ID before any expensive initialization.
     _emit_progress(progress_callback, status="running", run_id=run_id, progress_pct=0.0, message="Run record created")
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("UPDATE backtest_runs SET status='running', started_at=NOW() WHERE run_id=%s", (run_id,))
     _log(run_id, "BACKTEST_STARTED", "Backtest started.", config)
+    _log(run_id, "BACKTEST_STORAGE_PREFLIGHT", "HF2 disk safeguards and dependency provenance.",
+         {"storage": storage, "environment": runtime_environment()},
+         "WARN" if storage["warnings"] else "INFO")
     _log(run_id, "EXECUTION_TIMELINE_INITIALIZED", "Execution timeline initialized.", config["execution_timeline"])
     _log(run_id, "ORDER_LIFECYCLE_INITIALIZED", "Order lifecycle model initialized.", phase18_lifecycle_contract())
     _log(run_id, "FILL_MODEL_INITIALIZED", "Fill model initialized.", fill_model_contract(config))
@@ -972,6 +980,9 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
         _emit_progress(progress_callback, status="running", run_id=run_id, message="Loading historical candles and warmup")
         snapshot_builder.seed(feed.bootstrap_history())
     _emit_progress(progress_callback, status="running", run_id=run_id, message="Initializing strategy and feature cache")
+    storage = storage_guard.check(force=True)
+    if storage["critical_blockers"]:
+        raise RuntimeError(f"backtest_storage_critical_after_load:{storage['critical_blockers']}")
     strategy = build_strategy(config["strategy_name"], config)
     strategy_context = StrategyContext(run_config=config)
     cycle_count = 0
@@ -1020,6 +1031,9 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                 _emit_progress(progress_callback, status="cancelled", run_id=run_id, cycle_index=cycle_index, cycle_count=cycle_count, cycles_processed=cycle_count, candles_processed=cycle_count * len(candles), trades_generated=risk_approved, current_simulated_date=candles[0].timestamp.isoformat() if candles else None, progress_pct=100.0, message="Backtest cancelled")
                 return {"ok": False, "cancelled": True, "run_id": run_id, "error": "backtest_cancel_requested", "config": config}
 
+            storage = storage_guard.check()
+            if storage["critical_blockers"]:
+                raise RuntimeError(f"backtest_storage_critical:{storage['critical_blockers']}")
             if not candles:
                 continue
 
@@ -2607,6 +2621,7 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                     "decision_debug_mode": "compact_production_parity_refs",
                     "decisions": cycle_decisions,
                     "performance": {
+                        "storage": storage,
                         "latest_cycle_ms": round(cycle_seconds * 1000.0, 3),
                         "batch_average_cycle_ms": round(
                             performance_batch_seconds / max(1, performance_batch_cycles) * 1000.0,
@@ -2808,7 +2823,9 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
             "risk_rejections": risk_rejections,
             "production_parity_runtime": True,
             "performance": {
-                "version": "backtest_production_parity_performance_v3",
+                "version": "backtest_production_parity_performance_v3_hf2",
+                "storage": storage_guard.check(force=True),
+                "environment": runtime_environment(),
                 "history_limit": snapshot_builder.history_limit,
                 "strategy_evaluations_cached_per_symbol_cycle": True,
                 "atr_cached_per_symbol_cycle": True,

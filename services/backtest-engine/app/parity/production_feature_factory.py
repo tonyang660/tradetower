@@ -15,6 +15,7 @@ from typing import Any
 import zlib
 
 from production_runtime import load_production_module
+from backtest_storage import MIB, cache_budget_status, run_storage_status, storage_policy
 
 
 BACKTEST_PRODUCTION_FEATURE_ADAPTER_VERSION = "backtest_production_feature_factory_adapter_v2"
@@ -81,38 +82,66 @@ def _shared_calculation_scope(factory):
 
 
 class PersistentFeatureBlockCache:
-    """Disk-backed cache of exact production-computed timeframe payloads."""
+    """Exact v1 disk cache with bounded writes, rollback, and telemetry.
 
-    def __init__(self, path: str, namespace: str, flush_every: int = 128):
+    Keep the old namespace, key and blob encoding. Write suspension is sticky
+    for the run, but previously stored results remain readable.
+    """
+
+    def __init__(self, path: str, namespace: str, flush_every: int = 128, *, contract=None):
         self.path = str(path)
         self.namespace = namespace
-        self.flush_every = max(1, int(flush_every))
+        self.contract = contract
+        self.flush_every = max(1, min(128, int(flush_every)))
         self._lock = Lock()
         self._pending: dict[str, bytes] = {}
+        self._pending_bytes = 0
         self._conn: sqlite3.Connection | None = None
         self._disabled_reason: str | None = None
-        self.hits = 0
-        self.misses = 0
-        self.writes = 0
-        self.errors = 0
+        self._write_stop_reason: str | None = None
+        self._policy = storage_policy()
+        self._budget = None
+        self._filesystem = None
+        self._last_check = -float("inf")
+        self.hits = self.misses = self.writes = self.errors = 0
+        self.skipped_writes = self.discarded_pending = 0
+        self.lookup_seconds = self.decode_seconds = self.encode_seconds = self.flush_seconds = self.key_seconds = 0.0
         try:
-            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(self.path, timeout=30.0, check_same_thread=False)
-            self._conn.execute("PRAGMA journal_mode=WAL")
-            self._conn.execute("PRAGMA synchronous=NORMAL")
-            self._conn.execute("PRAGMA busy_timeout=30000")
-            self._conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS feature_blocks (
-                    namespace TEXT NOT NULL,
-                    cache_key TEXT NOT NULL,
-                    payload BLOB NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY(namespace, cache_key)
-                ) WITHOUT ROWID
-                """
-            )
-            self._conn.commit()
+            self._check_storage_locked(force=True)
+            target = Path(self.path)
+            if self._write_stop_reason:
+                # Do not create a new cache when capacity is unavailable.
+                if not target.is_file():
+                    self._disabled_reason = self._write_stop_reason
+                    return
+                self._conn = sqlite3.connect(target.resolve().as_uri() + "?mode=ro",
+                                             uri=True, timeout=2.0, check_same_thread=False)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                self._conn = sqlite3.connect(self.path, timeout=2.0, check_same_thread=False)
+                self._conn.execute("PRAGMA journal_mode=WAL")
+                self._conn.execute("PRAGMA synchronous=NORMAL")
+                self._conn.execute("PRAGMA busy_timeout=2000")
+                self._conn.execute("PRAGMA wal_autocheckpoint=1000")
+                self._conn.execute("PRAGMA journal_size_limit=4194304")
+                self._conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS feature_blocks (
+                        namespace TEXT NOT NULL,
+                        cache_key TEXT NOT NULL,
+                        payload BLOB NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        PRIMARY KEY(namespace, cache_key)
+                    ) WITHOUT ROWID
+                    """
+                )
+                self._conn.commit()
+                # A second, SQLite-native backstop for main-file allocation.
+                page_size = self._conn.execute("PRAGMA page_size").fetchone()[0]
+                other = self._budget["other_cache_bytes"]
+                page_limit = max(1, (self._policy["cache_budget_bytes"] - other) // page_size)
+                self._conn.execute(f"PRAGMA max_page_count={page_limit}")
+            self._conn.execute(f"PRAGMA cache_size=-{self._policy['sqlite_page_cache_kib']}")
         except Exception as exc:
             self._disabled_reason = f"{type(exc).__name__}:{exc}"
             if self._conn is not None:
@@ -123,10 +152,47 @@ class PersistentFeatureBlockCache:
     def enabled(self) -> bool:
         return self._conn is not None
 
-    def get(self, cache_key: str) -> dict[str, Any] | None:
-        if self._conn is None:
-            return None
+    def _suspend_locked(self, reason: str) -> None:
+        if self._write_stop_reason is None:
+            self._write_stop_reason = reason
+        self.discarded_pending += len(self._pending)
+        self._pending.clear()
+        self._pending_bytes = 0
+
+    def _check_storage_locked(self, *, force=False, prospective=0) -> None:
+        if self._write_stop_reason:
+            return
+        now = time.monotonic()
+        if not force and now - self._last_check < self._policy["check_interval_seconds"]:
+            return
+        self._last_check = now
+        try:
+            self._filesystem = run_storage_status(self.path, policy=self._policy)
+            self._budget = cache_budget_status(self.path, policy=self._policy)
+            # Include a conservative allocation/WAL allowance for the next
+            # transaction. The budget is a soft total-file cap plus main-file
+            # page limit, not a filesystem quota.
+            reserve = 3 * prospective + 1024 * 1024
+            if self._filesystem["cache_write_blockers"]:
+                self._suspend_locked("filesystem_write_threshold")
+            elif self._budget["budget_remaining_bytes"] < reserve:
+                self._suspend_locked("cache_budget_reached")
+            elif any(s.get("available_bytes", 0) < self._policy["min_free_bytes"] + reserve
+                     for s in self._filesystem["filesystems"]):
+                self._suspend_locked("filesystem_write_reserve")
+        except Exception as exc:
+            self.errors += 1
+            self._suspend_locked(f"storage_probe_failed:{type(exc).__name__}:{exc}")
+
+    def note_key_time(self, seconds: float) -> None:
         with self._lock:
+            self.key_seconds += seconds
+
+    def get(self, cache_key: str) -> dict[str, Any] | None:
+        with self._lock:
+            if self._conn is None:
+                return None
+            started = time.perf_counter()
             blob = self._pending.get(cache_key)
             if blob is None:
                 try:
@@ -135,68 +201,122 @@ class PersistentFeatureBlockCache:
                         (self.namespace, cache_key),
                     ).fetchone()
                     blob = row[0] if row else None
-                except Exception:
+                except Exception as exc:
                     self.errors += 1
+                    self._suspend_locked(f"cache_read_failed:{type(exc).__name__}:{exc}")
+                    self._disabled_reason = self._write_stop_reason
+                    try:
+                        self._conn.close()
+                    except sqlite3.Error:
+                        self.errors += 1
+                    finally:
+                        self._conn = None
                     blob = None
+            self.lookup_seconds += time.perf_counter() - started
             if blob is None:
                 self.misses += 1
                 return None
-            try:
-                value = pickle.loads(zlib.decompress(blob))
-            except Exception:
+        # Do not hold the SQLite lock during CPU-only decompression.
+        started = time.perf_counter()
+        try:
+            value = pickle.loads(zlib.decompress(blob))
+        except Exception:
+            with self._lock:
                 self.errors += 1
                 self.misses += 1
-                return None
+                self.decode_seconds += time.perf_counter() - started
+            return None
+        with self._lock:
             self.hits += 1
-            return value
+            self.decode_seconds += time.perf_counter() - started
+        return value
 
     def put(self, cache_key: str, payload: dict[str, Any]) -> None:
-        if self._conn is None:
-            return
+        with self._lock:
+            if self._conn is None or self._write_stop_reason:
+                self.skipped_writes += 1
+                return
+            self._check_storage_locked()
+            if self._write_stop_reason:
+                self.skipped_writes += 1
+                return
+        started = time.perf_counter()
         try:
             blob = zlib.compress(pickle.dumps(payload, protocol=5), level=3)
         except Exception:
-            self.errors += 1
+            with self._lock:
+                self.errors += 1
             return
         with self._lock:
+            self.encode_seconds += time.perf_counter() - started
+            if self._conn is None or self._write_stop_reason:
+                self.skipped_writes += 1
+                return
+            if len(blob) > 4 * MIB:
+                self.skipped_writes += 1
+                return
+            # Bound pending memory even if flushes fail or payloads grow.
+            previous = self._pending.get(cache_key)
+            self._pending_bytes += len(blob) - (len(previous) if previous else 0)
             self._pending[cache_key] = blob
-            if len(self._pending) >= self.flush_every:
+            if len(self._pending) >= self.flush_every or self._pending_bytes >= 4 * MIB:
                 self._flush_locked()
 
     def _flush_locked(self) -> None:
-        if self._conn is None or not self._pending:
+        if self._conn is None or not self._pending or self._write_stop_reason:
             return
-        pending = list(self._pending.items())
+        self._check_storage_locked(force=True, prospective=self._pending_bytes)
+        if self._write_stop_reason:
+            return
+        started = time.perf_counter()
         try:
+            before = self._conn.total_changes
             self._conn.executemany(
                 "INSERT OR IGNORE INTO feature_blocks(namespace, cache_key, payload) VALUES (?, ?, ?)",
-                [(self.namespace, key, sqlite3.Binary(blob)) for key, blob in pending],
+                [(self.namespace, key, sqlite3.Binary(blob)) for key, blob in self._pending.items()],
             )
             self._conn.commit()
-            self.writes += len(pending)
+            self.writes += self._conn.total_changes - before
             self._pending.clear()
-        except Exception:
+            self._pending_bytes = 0
+        except Exception as exc:
             self.errors += 1
+            try:
+                self._conn.rollback()
+            except sqlite3.Error:
+                self.errors += 1
+            # Cache is optional. Never retain an ever-growing failed batch.
+            self._suspend_locked(f"cache_flush_failed:{type(exc).__name__}:{exc}")
+        finally:
+            self.flush_seconds += time.perf_counter() - started
 
     def diagnostics(self) -> dict[str, Any]:
-        return {
-            "enabled": self.enabled,
-            "path": self.path,
-            "namespace": self.namespace,
-            "hits": self.hits,
-            "misses": self.misses,
-            "writes": self.writes,
-            "pending_writes": len(self._pending),
-            "errors": self.errors,
-            "disabled_reason": self._disabled_reason,
-        }
+        with self._lock:
+            return {
+                "enabled": self.enabled,
+                "path": self.path, "namespace": self.namespace, "namespace_contract": self.contract,
+                "hits": self.hits, "misses": self.misses, "writes": self.writes,
+                "pending_writes": len(self._pending), "pending_bytes": self._pending_bytes,
+                "errors": self.errors, "disabled_reason": self._disabled_reason,
+                "writes_enabled": self.enabled and self._write_stop_reason is None,
+                "write_stop_reason": self._write_stop_reason,
+                "skipped_writes": self.skipped_writes, "discarded_pending": self.discarded_pending,
+                "budget": self._budget,
+                "storage_write_blockers": (self._filesystem or {}).get("cache_write_blockers", []),
+                "timings_seconds": {name: round(getattr(self, name + "_seconds"), 6)
+                                    for name in ("key", "lookup", "decode", "encode", "flush")},
+            }
 
     def close(self) -> None:
         with self._lock:
             self._flush_locked()
             if self._conn is not None:
-                self._conn.close()
-                self._conn = None
+                try:
+                    self._conn.close()
+                except sqlite3.Error:
+                    self.errors += 1
+                finally:
+                    self._conn = None
 
 
 def _timestamp(value: Any) -> str:
@@ -226,7 +346,7 @@ def _candle(row: Any) -> dict[str, Any]:
     }
 
 
-def _production_cache_namespace(factory) -> str:
+def production_cache_contract(factory) -> dict[str, Any]:
     source_path = Path(str(getattr(factory, "__file__", "")))
     source_digest = hashlib.sha256(source_path.read_bytes()).hexdigest() if source_path.is_file() else "unknown"
     contract = {
@@ -239,8 +359,12 @@ def _production_cache_namespace(factory) -> str:
         "pandas_version": getattr(getattr(factory, "pd", None), "__version__", None),
         "numpy_version": getattr(getattr(factory, "np", None), "__version__", None),
     }
+    return contract
+
+
+def _production_cache_namespace(factory) -> str:
     return hashlib.sha256(
-        json.dumps(contract, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        json.dumps(production_cache_contract(factory), sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
     ).hexdigest()
 
 
@@ -251,6 +375,61 @@ def _persistent_block_key(symbol: str, timeframe: str, candles: list[dict[str, A
     return f"{str(symbol).upper()}:{timeframe}:{candle_digest}"
 
 
+class CanonicalCandleWindow:
+    """One previous closed window per symbol/timeframe, not full-run history.
+
+    LocalCandle and CandleBar are frozen in the actual local/sample feed;
+    their OHLCV/timestamp scalars cannot change during replay. Keep strong
+    references to guard against Python id reuse. Unknown/mutable rows always
+    use the original normalization path. Copies prevent snapshot consumers
+    from mutating memoized values.
+    """
+
+    _IMMUTABLE_TYPES = {
+        ("datasets.local_dataset", "LocalCandle"),
+        ("historical_feed", "CandleBar"),
+    }
+
+    def __init__(self):
+        self.previous: dict[int, tuple[Any, dict[str, Any], bytes | None]] = {}
+        self._lock = Lock()
+
+    def prepare(self, rows, *, encode):
+        with self._lock:
+            return self._prepare_locked(rows, encode=encode)
+
+    def _prepare_locked(self, rows, *, encode):
+        next_window = {}
+        candles = []
+        encoded = []
+        for row in rows:
+            cls = type(row)
+            immutable = (cls.__module__, cls.__name__) in self._IMMUTABLE_TYPES and bool(
+                getattr(getattr(cls, "__dataclass_params__", None), "frozen", False)
+            )
+            cached = self.previous.get(id(row)) if immutable else None
+            if cached is not None and cached[0] is row:
+                candle, blob = cached[1], cached[2]
+            else:
+                candle, blob = _candle(row), None
+            if encode and blob is None:
+                blob = json.dumps(candle, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            if immutable:
+                next_window[id(row)] = (row, candle, blob)
+            candles.append(dict(candle))
+            if encode:
+                encoded.append(blob)
+        self.previous = next_window
+        return candles, encoded
+
+
+def _canonical_window_key(symbol, timeframe, encoded):
+    # Byte-for-byte equivalent to the old canonical JSON list, including
+    # float formatting, Unicode escaping, NaN and negative zero.
+    digest = hashlib.sha256(b"[" + b",".join(encoded) + b"]").hexdigest()
+    return f"{str(symbol).upper()}:{timeframe}:{digest}"
+
+
 def _timeframe_block(
     factory,
     timeframe: str,
@@ -258,10 +437,17 @@ def _timeframe_block(
     *,
     symbol: str = "UNKNOWN",
     persistent_cache: PersistentFeatureBlockCache | None = None,
+    canonical_window: CanonicalCandleWindow | None = None,
 ) -> tuple[dict | None, dict | None, dict[str, Any]]:
     fetch_limit = int(factory.FETCH_WINDOWS[timeframe])
     emit_limit = int(factory.EMIT_WINDOWS[timeframe])
-    candles = [_candle(row) for row in source_rows[-fetch_limit:]]
+    key_started = time.perf_counter()
+    cache_active = persistent_cache is not None and persistent_cache.enabled
+    if canonical_window is None:
+        candles = [_candle(row) for row in source_rows[-fetch_limit:]]
+        encoded = None
+    else:
+        candles, encoded = canonical_window.prepare(source_rows[-fetch_limit:], encode=cache_active)
     calculation_diagnostics = {
         "persistent_hit": 0,
         "persistent_miss": 0,
@@ -302,8 +488,12 @@ def _timeframe_block(
             calculation_diagnostics,
         )
 
-    cache_key = _persistent_block_key(symbol, timeframe, candles)
-    computed = persistent_cache.get(cache_key) if persistent_cache is not None else None
+    cache_key = None
+    if cache_active:
+        cache_key = (_canonical_window_key(symbol, timeframe, encoded) if encoded is not None
+                     else _persistent_block_key(symbol, timeframe, candles))
+        persistent_cache.note_key_time(time.perf_counter() - key_started)
+    computed = persistent_cache.get(cache_key) if cache_key is not None else None
     if computed is not None:
         calculation_diagnostics["persistent_hit"] = 1
     else:
@@ -325,7 +515,7 @@ def _timeframe_block(
             "volatility": volatility,
             "regime_inputs": regime_inputs,
         }
-        if persistent_cache is not None:
+        if cache_key is not None:
             persistent_cache.put(cache_key, computed)
 
     return {
@@ -418,11 +608,13 @@ class ProductionFeatureSnapshotCache:
         self.factory = load_production_module("feature_factory", "main")
         _install_shared_calculation_adapter(self.factory)
         self._timeframe_cache: dict[tuple[str, str], dict[str, Any]] = {}
+        self._canonical_windows: dict[tuple[str, str], CanonicalCandleWindow] = {}
         self._lock = Lock()
         self._persistent_cache = (
             PersistentFeatureBlockCache(
                 persistent_path or default_persistent_feature_cache_path(0),
                 _production_cache_namespace(self.factory),
+                contract=production_cache_contract(self.factory),
             )
             if persistent_enabled
             else None
@@ -431,6 +623,7 @@ class ProductionFeatureSnapshotCache:
     def clear(self) -> None:
         with self._lock:
             self._timeframe_cache.clear()
+            self._canonical_windows.clear()
 
     def build_market_snapshot_v2(
         self,
@@ -460,6 +653,10 @@ class ProductionFeatureSnapshotCache:
             cache_key = (symbol, timeframe)
             with self._lock:
                 cached = self._timeframe_cache.get(cache_key)
+                canonical_window = self._canonical_windows.get(cache_key)
+                if canonical_window is None:
+                    canonical_window = CanonicalCandleWindow()
+                    self._canonical_windows[cache_key] = canonical_window
 
             if cached is not None and cached["signature"] == signature:
                 block = cached["block"]
@@ -480,6 +677,7 @@ class ProductionFeatureSnapshotCache:
                     rows,
                     symbol=symbol,
                     persistent_cache=self._persistent_cache,
+                    canonical_window=canonical_window,
                 )
                 elapsed = time.perf_counter() - started_at
                 reused = False
