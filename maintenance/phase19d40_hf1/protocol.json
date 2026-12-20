@@ -1,0 +1,67 @@
+{
+  "schema": "phase19d40_hf1_protocol_v1",
+  "role": "development_contract_and_controls_only",
+  "dataset_id": 1,
+  "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "XRPUSDT",
+    "LTCUSDT",
+    "LINKUSDT",
+    "ADAUSDT",
+    "BNBUSDT",
+    "ZECUSDT",
+    "XLMUSDT",
+    "XMRUSDT",
+    "DOGEUSDT",
+    "DOTUSDT",
+    "SOLUSDT",
+    "HBARUSDT",
+    "ARBUSDT",
+    "SUIUSDT",
+    "1000PEPEUSDT",
+    "SEIUSDT"
+  ],
+  "start": "2025-01-01T00:00:00+00:00",
+  "end": "2025-04-01T00:00:00+00:00",
+  "anchor_step_seconds": 21600,
+  "trigger_window_bars": 12,
+  "trigger_breakout_lookback_bars": 3,
+  "primary_observation_hours": 24,
+  "peer_price_horizon_hours": 6,
+  "nominal_stop_atr": 1.0,
+  "nominal_target_r": 1.5,
+  "random_seed": 190400,
+  "weekly_seed": 190401,
+  "weekly_draws": 2000,
+  "costs": {
+    "base": {
+      "fee_bps": 6,
+      "slip_bps": 3
+    },
+    "stress": {
+      "fee_bps": 6,
+      "slip_bps": 6
+    },
+    "frictionless": {
+      "fee_bps": 0,
+      "slip_bps": 0
+    }
+  },
+  "frozen_source_hashes": {
+    "frozen_local.py": "b3968c8a61439bdb989d29a42882b542e6d407960360bc76a6992c3817ff18e9",
+    "frozen_macro.py": "53826449ebae788e38ba2cd21bd7a911c7da2d4bada6939c1cb33346f46d96f7"
+  },
+  "data_policy": {
+    "canonical": "raw_5m_derive_15m_exact",
+    "native_15m": "independent_audit_reference",
+    "ohl_comparison": "report_all_counts_and_examples_no_tolerance_change",
+    "close_comparison": "strict_native_15m_and_4h_close_gate",
+    "rel_tol": 1e-09,
+    "abs_tol": 1e-12,
+    "nonmatching_ohl": "provisional_review_required",
+    "blocked": "audit_report_only_no_events",
+    "audit_worst_examples_per_symbol": 10,
+    "predecessor_protocol_sha256": "e7698b0c8bdd0c7f0dfa8598c1431ea9cc1387841426133bbee3389fad0491a0"
+  }
+}
