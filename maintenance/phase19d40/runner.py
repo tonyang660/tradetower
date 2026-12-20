@@ -1,0 +1,35 @@
+"""Container bootstrap. Sources streamed, no installation or cache files."""
+import hashlib,json,sys,types,pathlib,resource,time
+payload=json.load(sys.stdin)
+def sha(b):return hashlib.sha256(b).hexdigest()
+p=payload["protocol"];sources=payload["sources"]
+frozen={"frozen_local.py":"b3968c8a61439bdb989d29a42882b542e6d407960360bc76a6992c3817ff18e9",
+        "frozen_macro.py":"53826449ebae788e38ba2cd21bd7a911c7da2d4bada6939c1cb33346f46d96f7"}
+if p["frozen_source_hashes"]!=frozen:raise ValueError("frozen classifier contract changed")
+for name,digest in frozen.items():
+    if sha(sources[name].encode())!=digest:raise ValueError("frozen source hash mismatch: "+name)
+for name in ("event_engine.py","frozen_local.py","frozen_macro.py","study.py"):
+    source=sources[name]
+    if sha(source.encode())!=payload["source_hashes"][name]:raise ValueError("source hash mismatch: "+name)
+    module=types.ModuleType(name.removesuffix(".py"))
+    sys.modules[module.__name__]=module
+    exec(compile(source,name,"exec"),module.__dict__)
+# Confirm server read-only session before invoking adapter. Every new
+# connection inherits PGOPTIONS; no writes or artifact operations in engine.
+from db import get_conn
+with get_conn() as conn,conn.cursor() as cur:
+    cur.execute("SHOW transaction_read_only")
+    if cur.fetchone()[0]!="on":raise RuntimeError("database connection is not read-only")
+from datasets import local_dataset
+if local_dataset.LOCAL_DATASET_ADAPTER_VERSION!="phase18_range_aware_local_historical_dataset_adapter_v2":
+    raise RuntimeError("unexpected historical adapter version; inspect before proceeding")
+started=time.monotonic()
+result=sys.modules["study"].run(p)
+result["source_hashes"]=payload["source_hashes"]
+result["runtime"]={"adapter_version":local_dataset.LOCAL_DATASET_ADAPTER_VERSION,
+                   "adapter_sha256":sha(pathlib.Path(local_dataset.__file__).read_bytes()),
+                   "read_only_session_verified":True,
+                   "elapsed_seconds":time.monotonic()-started,
+                   "peak_rss_mib":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024}
+json.dump(result,sys.stdout,separators=(",",":"),allow_nan=False)
+sys.stdout.write("\n")
