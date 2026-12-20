@@ -1,0 +1,389 @@
+{
+  "schema": "phase19d430_range_opportunity_v1",
+  "role": "development_hypothesis_not_holdout",
+  "dataset_id": 1,
+  "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "XRPUSDT",
+    "LTCUSDT",
+    "LINKUSDT",
+    "ADAUSDT",
+    "BNBUSDT",
+    "ZECUSDT",
+    "XLMUSDT",
+    "XMRUSDT",
+    "DOGEUSDT",
+    "DOTUSDT",
+    "SOLUSDT",
+    "HBARUSDT",
+    "ARBUSDT",
+    "SUIUSDT",
+    "1000PEPEUSDT",
+    "SEIUSDT"
+  ],
+  "start": "2025-01-01T00:00:00+00:00",
+  "end": "2026-01-01T00:00:00+00:00",
+  "warmup_hours": 12,
+  "observation_hours": 24,
+  "formation_lookback_15m": 8,
+  "formation_cooldown_hours": 3,
+  "regime_hour_bars": 8,
+  "regime_efficiency_min": 0.35,
+  "pullback_window_bars": 24,
+  "pullback_min_fraction": 0.3333333333333333,
+  "pullback_max_fraction": 0.6666666666666666,
+  "continuation_window_bars": 12,
+  "reclaim_lookback_5m": 3,
+  "stop_buffer_atr": 0.1,
+  "min_reward_r": 1.5,
+  "max_estimated_cost_r": 0.25,
+  "baseline_stop_atr": 1.0,
+  "baseline_target_r": 1.5,
+  "random_seed": 190410,
+  "weekly_seed": 190411,
+  "weekly_draws": 2000,
+  "costs": {
+    "base": {
+      "fee_bps": 6,
+      "slip_bps": 3
+    },
+    "stress": {
+      "fee_bps": 6,
+      "slip_bps": 6
+    },
+    "frictionless": {
+      "fee_bps": 0,
+      "slip_bps": 0
+    }
+  },
+  "data_policy": {
+    "canonical": "raw_5m_derive_15m_exact",
+    "native_15m": "independent_audit_reference",
+    "ohl_comparison": "report_all_counts_and_examples_no_tolerance_change",
+    "close_comparison": "strict_native_15m_and_4h_close_gate",
+    "rel_tol": 1e-09,
+    "abs_tol": 1e-12,
+    "nonmatching_ohl": "provisional_review_required",
+    "blocked": "audit_report_only_no_events",
+    "audit_worst_examples_per_symbol": 10,
+    "predecessor_protocol_sha256": "e7698b0c8bdd0c7f0dfa8598c1431ea9cc1387841426133bbee3389fad0491a0"
+  },
+  "predecessor_hf1_protocol_sha256": "d924167fb60667ac43a8d9fca220a06fdf711f6a6b153c6f311fcc8bdda50e4e",
+  "frozen_source_hashes": {
+    "event_engine.py": "9c71fe9997460ed8fd7f72ae52ef7c7fe0b790d1515eddefbf5036b762292cfa",
+    "frozen_local.py": "b3968c8a61439bdb989d29a42882b542e6d407960360bc76a6992c3817ff18e9",
+    "frozen_macro.py": "53826449ebae788e38ba2cd21bd7a911c7da2d4bada6939c1cb33346f46d96f7",
+    "data_contract.py": "a3f6204555f2830b8ca7672e6d09ae5251b63715473e80fb0d18b38a01010771",
+    "v1_study.py": "548115bba2c357d5eb7de7c8daedf8bc86d7d81906b244414fb7645c262e66c2",
+    "v2_study.py": "19154fc232a68d705ad27639e061e8ad8d6594ac474bc20359957767504ebd96",
+    "v3_study.py": "b7cfe596d6a4672745e67633875c482a69f98f58de6dbd15ba01713d921247d4"
+  },
+  "reference": {
+    "source_protocol_sha256": "c60737f2b07a9bb95dbfb18124bf66084acef1328536e839b454c4e9ed30c353",
+    "opportunity_ids_sha256": "d89fd2f19edda5b15fd957b781a42c88e7a3804efdc29ed90a3006d79140ef61",
+    "v1_primary_rows_sha256": "ad8fa8351b99bdb8826b07e2e983c4a708ad38fe287ad9545fb5e1827e8721cb",
+    "opportunities": 22502,
+    "data": {
+      "macro": {
+        "BTCUSDT": {
+          "rows": 2371,
+          "first_close": "2024-12-02T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "544dfd4e61a2c553472f917bf19a2b4d57a5b24ea99ef300d2c623f64961da3c"
+        },
+        "ETHUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "aedac28f90c48c146c7a57ed341cb2191f84aa55d1419fe130618e80a54cc6f4"
+        },
+        "XRPUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "847ad1af712d6654d2eaa09097169bb49de70e1f823e8112204282acb2836209"
+        },
+        "LTCUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "90f39ae82b0a17498f547be90014944f69356e26ece7be10019eb209f54ead6b"
+        },
+        "LINKUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "704fe0efae6b9a3675d0304997aa343fb2fce9b695cfe9b9fb8676131255d3c7"
+        },
+        "ADAUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "9af50e06894b67cb35c871a17870d6c653c7b12ac9913af3f07084cd1c31b68b"
+        },
+        "BNBUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "890b188c4499f50f99ef0a9ceeadc7bd4f0d4f73225ee8fbc5ae698c3fb7cf40"
+        },
+        "ZECUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "70b3720bd91e2293c0aaeeb83175abe719ce3c6143362c0d7589cd21d4b3050a"
+        },
+        "XLMUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "2eb1978d435d0a4270fd3e8d1faeb032718889645f8c5c0a6757cbf78460f965"
+        },
+        "XMRUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "03536f3e956be89e8ad7db995c40dc919f734e2a61207f4a88accde852a6aa93"
+        },
+        "DOGEUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "c96075b7aa8ec6343f7430e854c3d963b9fa3a1f0159160fea65c1c124ef5101"
+        },
+        "DOTUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "0144634a99d37608e69d13fd3119e01e46a4f52005cae0da91af693c257759af"
+        },
+        "SOLUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "1de778966e79c72b1e8a13219c62f45b209540e5c4ee3220f57b1faa243e9035"
+        },
+        "HBARUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "74c177a0f22756ac1929d03044bd830e6e3d061b5054cd49049e5917d396b6ba"
+        },
+        "ARBUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "7d8024984c9d353e21a9b24333d69999a585cedeb97bcf3ace4eec7b02e32591"
+        },
+        "SUIUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "46b6502e8ffde93ff5f538767c7ef11f9004e352460ccaa85ca5422a01e7d5a8"
+        },
+        "1000PEPEUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "25d734fffb7c5e587071330e9544cc51665c1682ebb17b4aac6cb793c0226e9d"
+        },
+        "SEIUSDT": {
+          "rows": 2233,
+          "first_close": "2024-12-25T00:00:00+00:00",
+          "last_close": "2026-01-01T00:00:00+00:00",
+          "ohlc_sha256": "ad34edb63b86f76242a401bdc6e5a8fb86289d43fea6ac9c5cdbc68678ae1c00"
+        }
+      },
+      "first_open": "2024-12-31T12:00:00+00:00",
+      "end_exclusive": "2026-01-01T00:00:00+00:00",
+      "local": {
+        "BTCUSDT": {
+          "five_sha256": "7f9386569d488b7d7e550d233e55510090dece217d6000fd72dcca7c6c1fd174",
+          "derived_15m_sha256": "46c710dd6469596cac9b9dd4d4058fdd8989ce4be2cfe3d90c7ccf6146c552db",
+          "native_15m_sha256": "32fc1af344e6ff33d3d67fa6cf33c6c34172830393953924a1d183feb214f30a",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "ETHUSDT": {
+          "five_sha256": "ae78d8b5a863970c88ac63cde3c20d16b734d7c9abb82bd7ecf0200a6597c268",
+          "derived_15m_sha256": "dcf45b61d37d57b73e67a9b3745058369c45cf50ba62869211ace457d0756ef9",
+          "native_15m_sha256": "51f4c165a1980545d7b6335f9cf1007516028a7e4a93f21e6ce316d3c9552ff3",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "XRPUSDT": {
+          "five_sha256": "dd4169f3b04bca182d5c973df39859020fc9a2648a769a1e126516b8c479cbe3",
+          "derived_15m_sha256": "761142425d3ddb887dd4be512fb9cb92094cb93b955e848602dbc184c91493c4",
+          "native_15m_sha256": "0139774d3bb465bfef1ac1bb211937098ae9f12cf9250af54dbeae1e3e743fd5",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "LTCUSDT": {
+          "five_sha256": "bebcd80b45732a6924f50006c0860869faf5e4c2cd9bf889e64314a4612159f6",
+          "derived_15m_sha256": "66d7f7cad6371d1266eea85eb8114bb1c9cc2e480d3b30acff90cb3259f43136",
+          "native_15m_sha256": "57bd4a11c4a88ff34dbafaf39b4ce6f69da277f81b509d21501a621cfc0c0478",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "LINKUSDT": {
+          "five_sha256": "04e97e382c13c6e6d0c2ede891c493dab7880eb2a05a8e164beb6ef932d5cfb2",
+          "derived_15m_sha256": "90deecbec241e340a9b297191df9b038e1c50659d265555b95660afd554568fc",
+          "native_15m_sha256": "4ab6a423554652abe26fd879a5b5c0fc94d4da1aba54ba7474709bd164b7643b",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "ADAUSDT": {
+          "five_sha256": "d480da122029a0ba2537a049d8678ab8916bf36a81df664b5402ce91d1da53e3",
+          "derived_15m_sha256": "07b9dc9db6242a16b3b969ba6567cdf0eccbdf2cf44a37df03e047ddf93e0198",
+          "native_15m_sha256": "53e549714a93e8b94d94bebbf0fec6bb2d70d0f258b9c56b3972396fcccbc2e1",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "BNBUSDT": {
+          "five_sha256": "f09f49541b01b5c3753a706c43fbb81164069220690ce15d657bb7d92a5e2485",
+          "derived_15m_sha256": "dd20ab23c9a9f780654888dfaa4c2419b0e9bbc9c461594319dae55c1fb9240a",
+          "native_15m_sha256": "e3f06e3068d4b639b11898b03343f4e8f56c3dc9d3f886c80c24cef875ff38ab",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "ZECUSDT": {
+          "five_sha256": "78737953a3daec702c7ba036d587b02e05ef7bfa76ea74a225fb394273fce69b",
+          "derived_15m_sha256": "b5e542e401fc9a470848343d16de2a8eff79deb2c4a77c1a4683ea04f16f35d6",
+          "native_15m_sha256": "9402de5f9902491b3432b531d9e4e46513fe80177a30acaa012750769510d003",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "XLMUSDT": {
+          "five_sha256": "52a33ee325e220287ce370d7f675eae7d70f8bbac09ed4a57223fabb978a6308",
+          "derived_15m_sha256": "749e1d12848a497c7fe5c27b14878304d5e8c067e22a85260a84d9b4dc2bfd13",
+          "native_15m_sha256": "e223896063a135665660de27b01e75c05bbb22e6bc409759a3745c79f79524e0",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "XMRUSDT": {
+          "five_sha256": "0aef244d493716b96ee043f5fcb16bbe70bd2c51b49bc4c1aeca36da3d6d77e9",
+          "derived_15m_sha256": "1345a77735a97a0fb7906e118d766fcb974f83ace3e72f2fef8e922783a2f1f9",
+          "native_15m_sha256": "22665bae200049a361027ade191736a0d430d110677b79bd4dc11aaf114918d7",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "DOGEUSDT": {
+          "five_sha256": "bd0c1e57d7d1f4ed0b8ba7b208b92947f579d4a1f558c02b6932b4b68abfb4f8",
+          "derived_15m_sha256": "9eae02feefebf005479304dbeea394e654b51bd15c3e04055d270074acfe38c0",
+          "native_15m_sha256": "721b1ca32cd178e5aa265d2a49fe96ec8b502be8790b745bac467336d30d286f",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "DOTUSDT": {
+          "five_sha256": "eb15bd2e39b71f4d25840e3a09ea5a4a431098ead805cff5a43e622953d96da4",
+          "derived_15m_sha256": "757925729c7cc8a6f71b05d201bc6d5ba306f5cc6c5fc445d1ea4476107f018f",
+          "native_15m_sha256": "757925729c7cc8a6f71b05d201bc6d5ba306f5cc6c5fc445d1ea4476107f018f",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "SOLUSDT": {
+          "five_sha256": "f64ed353fe34bef158d4c1660ec9bf84b3d921caed404a17eb36021276aa0684",
+          "derived_15m_sha256": "47858f8c95718542bbdbc0f4bb70419285d5a622bf4cef046c07dd639bcb2548",
+          "native_15m_sha256": "a316cffd4d9448eb6ddbd541a07ed57733f224bd9c5b25182a39bd4dcc3b43a6",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "HBARUSDT": {
+          "five_sha256": "fb891ceb1170b0139281589efa38432888cabf90e1e89ab10acfa0b5f83b6c25",
+          "derived_15m_sha256": "94f34620b1de4a244b17d50c440ec34753064684f2d1c79df81fc2e6e258c313",
+          "native_15m_sha256": "c05a326ce70beca94d3af89282c2f3efd6609b565195f72de9bc8abb514a8a46",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "ARBUSDT": {
+          "five_sha256": "1e54d814a08e04abb922949851b3bc000605e5ca9ae295bdeb7b41628e5eca1f",
+          "derived_15m_sha256": "0895c007af95ee2de4abcd12af6bb41bfd5cdf6d90ef19782f7a0bf509ab8625",
+          "native_15m_sha256": "8e983c4ff054d14a276a9f4f4db96d64fda219473ff43b05510e2a9ace508574",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "SUIUSDT": {
+          "five_sha256": "202e19d69a8110487f35b5694fd8aec6de5eaafb9e4ec8c7c8bf6db1b1e5ebd3",
+          "derived_15m_sha256": "9fe719b65e52618935f2c7e8beeefcf95050e796279d6e3d424f0d6182348e08",
+          "native_15m_sha256": "7aad2385f94b4451e0a81d57b0be2872dfa7b4dd77f713f9d6c9e8b06cd2f86c",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "1000PEPEUSDT": {
+          "five_sha256": "b17a3002fd9cf43eb97ba6f4fd4c8bc8c6a59945cab99130be569ebab02be56c",
+          "derived_15m_sha256": "b570b04e01952ee264a2109b2e5d716f84bdcfc5c0e08f1928983298cf7fa3c3",
+          "native_15m_sha256": "3e69273535d36e4f3d7b52e7e05a0879f830005f561fa0f1d088680f3434b647",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        },
+        "SEIUSDT": {
+          "five_sha256": "dcede31da87767e2983714321c83818b819b931c9fe526bfa207092a82ea76ed",
+          "derived_15m_sha256": "729499a30936347ae3b8f97f0ff7b04144c03b22c696a02e966140e11da22cb5",
+          "native_15m_sha256": "b54cc66ea528adc249ff6913c8201b901334a15cfe791546c27d7be93003834c",
+          "five_rows": 105264,
+          "hourly_rows": 8772
+        }
+      }
+    }
+  },
+  "stabilization_window_bars": 12,
+  "stabilization_close_count": 2,
+  "projection_leg_multiple": 1.0,
+  "forward_hours": [
+    1,
+    3,
+    6,
+    12
+  ],
+  "random_seed_v2": 190412,
+  "weekly_seed_v2": 190413,
+  "reference_v2": {
+    "protocol_sha256": "75ecf441563dde18737e394dfaff9b8a4ec17a91b680cff46d09b92697af3e80",
+    "signal_rows_sha256": "5a316b679bc91a98b1954c6007162aa35bb1b437d41f7877bf3bd87c85c4972a",
+    "signal_rows": 22502,
+    "common_diagnostics_sha256": "5a9df3722c9e6f06fcfd125b84a4c670cd65c01c7cd0606444df5996167ed007",
+    "common_diagnostics_rows": 66639
+  },
+  "directional_hours": [
+    3,
+    6,
+    12,
+    24
+  ],
+  "primary_hours": 12,
+  "fixed_step_seconds": 14400,
+  "relative_strength_hours": 24,
+  "leader_count": 6,
+  "barrier_pct": 1.0,
+  "directional_weekly_seed": 190415,
+  "directional_weekly_draws": 2000,
+  "short_weekly_seed": 190420,
+  "short_weekly_draws": 2000,
+  "rebound_step_seconds": 3600,
+  "rebound_prior_hours": 2,
+  "weak_count": 6,
+  "carry_stress_bps_per_started_8h": 5,
+  "reference_d41c": {
+    "protocol_sha256": "9fb43137c728482b195fe8deaa0128c21975161f99dc3b19e7906d7d0f8efd6c",
+    "fixed_samples": 39330,
+    "fixed_samples_sha256": "4d82682b49057c21d6e503ce4a16844aa613c96678284d6f7a73075d1b848ca4",
+    "fixed_paths": 157320,
+    "fixed_paths_sha256": "2371f403ab98db0d20591467c17876071f3bf7b2097f876c8a5d78a2ff035840",
+    "fixed_panel_rows": 8740,
+    "fixed_panel_sha256": "eb2cfa2aef09da2d138bea9cdd594abaf81f096b092a790f07a508ddb0a81971"
+  },
+  "range_primary_hours": 6,
+  "range_weekly_seed": 190430,
+  "range_weekly_draws": 2000,
+  "range_step_seconds": 3600,
+  "range_anchor_hours": 12,
+  "range_validation_hours": 12,
+  "range_freeze_lag_hours": 1,
+  "range_zone_fraction": 0.2,
+  "range_min_width_pct": 1.5,
+  "range_max_median_shift_fraction": 0.25,
+  "range_min_contained_closes": 44,
+  "range_min_alternating_visits_per_side": 2,
+  "range_reference_19d420_protocol_sha256": "963e3eff86e0be428b587e52e4513dc48b0eadb562dfa7cbf52139980e629908"
+}
