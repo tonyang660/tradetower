@@ -1,0 +1,176 @@
+{
+  "schema": "phase19d441d_volatility_transfer_v1",
+  "dataset_id": 1,
+  "horizons": [
+    12,
+    24,
+    72,
+    168,
+    336
+  ],
+  "primary": [
+    24,
+    168
+  ],
+  "training_min": 60,
+  "ridge_penalty": 0.1,
+  "rms_floor_pct": 1e-08,
+  "block_days": 28,
+  "draws": 2000,
+  "seed": 1904414,
+  "windows": [
+    {
+      "id": "2021",
+      "role": "historical_transfer_not_unseen",
+      "first_open": "2021-01-01T00:00:00+00:00",
+      "end": "2022-01-01T00:00:00+00:00",
+      "first_anchor": "2021-01-09T00:00:00+00:00",
+      "evaluation_start": "2021-04-01T00:00:00+00:00",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "LINKUSDT",
+        "ADAUSDT",
+        "BNBUSDT",
+        "XMRUSDT",
+        "DOGEUSDT",
+        "DOTUSDT"
+      ],
+      "fit": "within_year_expanding"
+    },
+    {
+      "id": "2022",
+      "role": "historical_transfer_not_unseen",
+      "first_open": "2022-01-01T00:00:00+00:00",
+      "end": "2023-01-01T00:00:00+00:00",
+      "first_anchor": "2022-01-09T00:00:00+00:00",
+      "evaluation_start": "2022-04-01T00:00:00+00:00",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "LINKUSDT",
+        "ADAUSDT",
+        "BNBUSDT",
+        "XMRUSDT",
+        "DOGEUSDT",
+        "DOTUSDT"
+      ],
+      "fit": "within_year_expanding"
+    },
+    {
+      "id": "2023",
+      "role": "historical_transfer_not_unseen",
+      "first_open": "2023-01-01T00:00:00+00:00",
+      "end": "2024-01-01T00:00:00+00:00",
+      "first_anchor": "2023-01-09T00:00:00+00:00",
+      "evaluation_start": "2023-04-01T00:00:00+00:00",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "LINKUSDT",
+        "ADAUSDT",
+        "BNBUSDT",
+        "XMRUSDT",
+        "DOGEUSDT",
+        "DOTUSDT"
+      ],
+      "fit": "within_year_expanding"
+    },
+    {
+      "id": "2024",
+      "role": "reviewed_2024_transfer",
+      "first_open": "2024-01-01T00:00:00+00:00",
+      "end": "2025-01-01T00:00:00+00:00",
+      "first_anchor": "2024-01-09T00:00:00+00:00",
+      "evaluation_start": "2024-04-01T00:00:00+00:00",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "LINKUSDT",
+        "ADAUSDT",
+        "BNBUSDT",
+        "XMRUSDT",
+        "DOGEUSDT",
+        "DOTUSDT"
+      ],
+      "fit": "within_year_expanding"
+    },
+    {
+      "id": "2026Q2",
+      "role": "previously_inspected_D32_transfer_not_final_holdout",
+      "first_open": "2026-03-24T20:00:00+00:00",
+      "end": "2026-07-01T00:00:00+00:00",
+      "first_anchor": "2026-04-01T00:00:00+00:00",
+      "evaluation_start": "2026-04-01T00:00:00+00:00",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "XRPUSDT",
+        "LTCUSDT",
+        "LINKUSDT",
+        "ADAUSDT",
+        "BNBUSDT",
+        "ZECUSDT",
+        "XLMUSDT",
+        "XMRUSDT",
+        "DOGEUSDT",
+        "DOTUSDT",
+        "SOLUSDT",
+        "HBARUSDT",
+        "ARBUSDT",
+        "SUIUSDT",
+        "1000PEPEUSDT",
+        "SEIUSDT"
+      ],
+      "fit": "frozen_2025"
+    }
+  ],
+  "development": {
+    "id": "2025",
+    "role": "reused_development_parity",
+    "first_open": "2024-12-31T12:00:00+00:00",
+    "end": "2026-01-01T00:00:00+00:00",
+    "first_anchor": "2025-01-08T00:00:00+00:00",
+    "evaluation_start": "2025-04-01T00:00:00+00:00",
+    "symbols": [
+      "BTCUSDT",
+      "ETHUSDT",
+      "XRPUSDT",
+      "LTCUSDT",
+      "LINKUSDT",
+      "ADAUSDT",
+      "BNBUSDT",
+      "ZECUSDT",
+      "XLMUSDT",
+      "XMRUSDT",
+      "DOGEUSDT",
+      "DOTUSDT",
+      "SOLUSDT",
+      "HBARUSDT",
+      "ARBUSDT",
+      "SUIUSDT",
+      "1000PEPEUSDT",
+      "SEIUSDT"
+    ],
+    "fit": "within_year_expanding"
+  },
+  "common_cohort": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "LINKUSDT",
+    "ADAUSDT",
+    "BNBUSDT",
+    "XMRUSDT",
+    "DOGEUSDT",
+    "DOTUSDT"
+  ],
+  "source_archive_sha256": {
+    "c": "a95479ef2a486c4c181bee99c384e1dbf054010a0704717d85f58ff21e4c38ed",
+    "b": "eb805719e9886e187cfa3b974c2fbc331a0f1370aea223b72757169d4370da56",
+    "inventory": "e66794e5426fb9fd8bf0a03a25fdaed2a76ac2779e8deaaf73a9a2ce1295bc8f",
+    "d32": "0c4f0b5308f1c7bbd88691ea2acf175ed44375a361957814bd46c452ea3fdfce"
+  },
+  "source_study_sha256": "75f0456f59e4016dc3960ddb97ef41a1418c472704c38b4c577628e84b0e81d5",
+  "adapter_version": "phase18_range_aware_local_historical_dataset_adapter_v2",
+  "adapter_sha256": "3c6bc9ce72e28b49fdee22f25aec8bb164f2028021e0c9f27e1fd059922bdbb2"
+}
