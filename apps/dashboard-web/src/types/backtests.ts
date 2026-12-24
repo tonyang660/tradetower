@@ -245,6 +245,9 @@ export type BacktestResearchAnalyticsResponse = {
   ok: boolean;
   version?: string;
   run_id: number;
+  strategy_name?: string | null;
+  strategy_version?: string | null;
+  diagnostic_model?: "portfolio_v2" | "legacy";
   position_summary?: BacktestResearchBreakdownRow;
   breakdowns?: {
     side?: BacktestResearchBreakdownRow[];
@@ -253,11 +256,19 @@ export type BacktestResearchAnalyticsResponse = {
     regime_strategy?: BacktestResearchBreakdownRow[];
     symbol_side?: BacktestResearchBreakdownRow[];
     score_regime_side?: BacktestResearchBreakdownRow[];
+    v2_sleeve_subregime?: BacktestResearchBreakdownRow[];
   };
   entry_diagnostics?: {
     regime_reason?: BacktestResearchBreakdownRow[];
     bos_status?: BacktestResearchBreakdownRow[];
     htf_context?: BacktestResearchBreakdownRow[];
+    v2_subregime?: BacktestResearchBreakdownRow[];
+    v2_entry_reason?: BacktestResearchBreakdownRow[];
+    v2_htf_alignment?: BacktestResearchBreakdownRow[];
+    v2_btc_context?: BacktestResearchBreakdownRow[];
+    v2_btc_relation?: BacktestResearchBreakdownRow[];
+    v2_btc_correlation_band?: BacktestResearchBreakdownRow[];
+    v2_planned_stop_atr_band?: BacktestResearchBreakdownRow[];
     score_components?: Array<{
       component: string;
       positions: number;

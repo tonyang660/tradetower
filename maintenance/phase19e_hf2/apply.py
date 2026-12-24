@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install/repair Phase19E reference V2 and its UI on known source revisions only."""
+"""Install/repair Phase19E V2 research analytics on known source revisions only."""
 import hashlib
 import json
 import os
@@ -61,4 +61,4 @@ for path, original, source in pending:
         if os.path.exists(temp):
             os.unlink(temp)
     print("INSTALLED", path.relative_to(ROOT))
-print(f"Phase 19E HF1: {len(pending)} files updated; no database or container changes.")
+print(f"Phase 19E HF2: {len(pending)} files updated; no database or container changes.")

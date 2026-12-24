@@ -87,16 +87,32 @@ const BREAKDOWN_LABELS = {
   regime_strategy: "Entry regime × strategy",
   symbol_side: "Symbol × side",
   score_regime_side: "Score bucket × regime × side",
+  v2_sleeve_subregime: "Strategy × sub-regime",
 } as const;
 
 type BreakdownKey = keyof typeof BREAKDOWN_LABELS;
+const LEGACY_DIAGNOSTICS = {
+  regime_reason: "Regime reason",
+  bos_status: "BOS state",
+  htf_context: "4h context",
+} as const;
+const V2_DIAGNOSTICS = {
+  v2_subregime: "Sub-regime",
+  v2_entry_reason: "Entry reason",
+  v2_htf_alignment: "Local 4h direction vs entry",
+  v2_btc_context: "BTC direction",
+  v2_btc_relation: "BTC direction vs entry",
+  v2_btc_correlation_band: "BTC return correlation (72h)",
+  v2_planned_stop_atr_band: "Planned stop distance / 1h ATR",
+} as const;
+type DiagnosticKey = keyof typeof LEGACY_DIAGNOSTICS | keyof typeof V2_DIAGNOSTICS;
 
 export default function BacktestResearchAnalyticsPanel({ runId }: { runId: number | null | undefined }) {
   const [data, setData] = useState<BacktestResearchAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [breakdown, setBreakdown] = useState<BreakdownKey>("side");
-  const [diagnostic, setDiagnostic] = useState<"regime_reason" | "bos_status" | "htf_context">("regime_reason");
+  const [diagnostic, setDiagnostic] = useState<DiagnosticKey>("regime_reason");
 
   async function load() {
     if (!runId) return;
@@ -117,13 +133,22 @@ export default function BacktestResearchAnalyticsPanel({ runId }: { runId: numbe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId]);
 
+  // Derived active keys prevent stale V1/V2 dropdowns when switching history runs.
+  const isV2 = data?.diagnostic_model === "portfolio_v2";
+  const breakdownKeys = (Object.keys(BREAKDOWN_LABELS) as BreakdownKey[]).filter(
+    (key) => isV2 ? key !== "score_regime_side" : key !== "v2_sleeve_subregime",
+  );
+  const selectedBreakdown = breakdownKeys.includes(breakdown) ? breakdown : "regime_side";
+  const diagnosticLabels = isV2 ? V2_DIAGNOSTICS : LEGACY_DIAGNOSTICS;
+  const diagnosticKeys = Object.keys(diagnosticLabels) as DiagnosticKey[];
+  const selectedDiagnostic: DiagnosticKey = diagnosticKeys.includes(diagnostic) ? diagnostic : isV2 ? "v2_subregime" : "regime_reason";
   const breakdownRows = useMemo(
-    () => data?.breakdowns?.[breakdown] ?? [],
-    [data, breakdown],
+    () => data?.breakdowns?.[selectedBreakdown] ?? [],
+    [data, selectedBreakdown],
   );
   const diagnosticRows = useMemo(
-    () => data?.entry_diagnostics?.[diagnostic] ?? [],
-    [data, diagnostic],
+    () => data?.entry_diagnostics?.[selectedDiagnostic] ?? [],
+    [data, selectedDiagnostic],
   );
   const summary = data?.position_summary;
   const costs = data?.cost_reconciliation;
@@ -138,7 +163,7 @@ export default function BacktestResearchAnalyticsPanel({ runId }: { runId: numbe
         <div>
           <div className="flex items-center gap-2 text-lg font-semibold tracking-tight text-white">
             <FlaskConical size={18} className="text-fuchsia-200" />
-            Phase 19A Research Analytics
+            {isV2 ? "Portfolio V2 Research Analytics" : "Phase 19A Research Analytics"}
           </div>
           <div className="mt-1 text-sm text-white/45">
             Closed-position performance, entry attribution, lifecycle costs, and diagnostic path metrics.
@@ -176,11 +201,11 @@ export default function BacktestResearchAnalyticsPanel({ runId }: { runId: numbe
               <div className="text-xs text-white/35">Each row counts complete positions, not TP/SL exit legs.</div>
             </div>
             <select
-              value={breakdown}
+              value={selectedBreakdown}
               onChange={(event) => setBreakdown(event.target.value as BreakdownKey)}
               className="rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white/70"
             >
-              {(Object.keys(BREAKDOWN_LABELS) as BreakdownKey[]).map((key) => (
+              {breakdownKeys.map((key) => (
                 <option key={key} value={key}>{BREAKDOWN_LABELS[key]}</option>
               ))}
             </select>
@@ -196,15 +221,18 @@ export default function BacktestResearchAnalyticsPanel({ runId }: { runId: numbe
                 <div className="text-xs text-white/35">Persisted decision context at position entry.</div>
               </div>
               <select
-                value={diagnostic}
-                onChange={(event) => setDiagnostic(event.target.value as typeof diagnostic)}
+                value={selectedDiagnostic}
+                onChange={(event) => setDiagnostic(event.target.value as DiagnosticKey)}
                 className="rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white/70"
               >
-                <option value="regime_reason">Regime reason</option>
-                <option value="bos_status">BOS state</option>
-                <option value="htf_context">4h context</option>
+                {diagnosticKeys.map((key) => (
+                  <option key={key} value={key}>{(diagnosticLabels as Partial<Record<DiagnosticKey, string>>)[key]}</option>
+                ))}
               </select>
             </div>
+            {isV2 ? <p className="mb-3 text-xs leading-5 text-white/45">
+              V2 metadata: {String(data?.availability?.v2_metadata_positions ?? 0)}/{summary?.positions ?? 0} positions. Direction is descriptive, not a gate outcome; stop band uses the planned entry.
+            </p> : null}
             <PositionTable rows={diagnosticRows} />
           </div>
 
@@ -266,7 +294,7 @@ export default function BacktestResearchAnalyticsPanel({ runId }: { runId: numbe
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/12">
+        {!isV2 ? <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/12">
           <div className="border-b border-white/10 px-4 py-3">
             <div className="font-semibold text-white">Score component attribution</div>
             <div className="text-xs text-white/35">Average persisted entry-score contribution and subsequent position outcome.</div>
@@ -299,10 +327,10 @@ export default function BacktestResearchAnalyticsPanel({ runId }: { runId: numbe
               </tbody>
             </table>
           </div>
-        </div>
+        </div> : null}
 
         <div className="grid gap-4 xl:grid-cols-2">
-          <div className="rounded-2xl border border-white/10 bg-black/12 p-4">
+          {!isV2 ? <div className="rounded-2xl border border-white/10 bg-black/12 p-4">
             <div className="font-semibold text-white">Candidate versus strategy score</div>
             <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
               <Metric label="Coverage" value={percent(data?.entry_diagnostics?.score_comparison?.coverage)} />
@@ -311,7 +339,10 @@ export default function BacktestResearchAnalyticsPanel({ runId }: { runId: numbe
               <Metric label="Average delta" value={number(data?.entry_diagnostics?.score_comparison?.average_delta)} />
             </div>
             <div className="mt-3 text-xs text-white/35">{data?.entry_diagnostics?.score_comparison?.note}</div>
-          </div>
+          </div> : <div className="rounded-2xl border border-white/10 bg-black/12 p-4">
+            <div className="font-semibold text-white">V2 entry model</div>
+            <p className="mt-2 text-sm leading-6 text-white/55">V2.0 uses deterministic structure and entry triggers. Its fixed eligibility score is not a confidence estimate. V1 score attribution and BOS are not applicable.</p>
+          </div>}
 
           <div className="rounded-2xl border border-white/10 bg-black/12 p-4">
             <div className="font-semibold text-white">Entry decision funnel</div>

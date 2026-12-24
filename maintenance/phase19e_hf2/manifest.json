@@ -1,0 +1,28 @@
+{
+  "files": {
+    "services/backtest-engine/app/research_analytics.py": {
+      "target": "e389780f924150dd207a8393e8f536d6098970c38e9d48eb9cdea52c8b3e74a1",
+      "allowed": [
+        "73b7ac5c4b42f1cae9e636d1a2d75714b68a73bf3f27163c75ce38da2ff8a244",
+        "f024bb12404ddfd295a942fd6ac0d622de2c170c81458874eaa83b8fd74e335a"
+      ],
+      "may_create": false
+    },
+    "apps/dashboard-web/src/types/backtests.ts": {
+      "target": "4b4f453d0be4aecc9db28e007f2e2301213d01e1a1ea78fbe87394071793241f",
+      "allowed": [
+        "f7f8792f9f65459e82f530bfdcaa652635e4d2a3834d422280499f2a576298cf"
+      ],
+      "may_create": false
+    },
+    "apps/dashboard-web/src/components/backtest/BacktestResearchAnalyticsPanel.tsx": {
+      "target": "60db3f91ec1c7b8eef88ac4fe9680de5e15b6a2194f02726b62ac29b7705d055",
+      "allowed": [
+        "4dec625dbdd257025982ed792d94f647517e2169f0c96b4b2c4c884f76051723",
+        "4f7a72132ea0a34de29d2120fec7f79c8194e38f660ae362d073c5ac2813f165"
+      ],
+      "may_create": false
+    }
+  },
+  "dependencies": {}
+}
