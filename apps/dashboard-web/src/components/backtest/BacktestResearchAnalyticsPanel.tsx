@@ -105,7 +105,12 @@ const V2_DIAGNOSTICS = {
   v2_btc_correlation_band: "BTC return correlation (72h)",
   v2_planned_stop_atr_band: "Planned stop distance / 1h ATR",
 } as const;
-type DiagnosticKey = keyof typeof LEGACY_DIAGNOSTICS | keyof typeof V2_DIAGNOSTICS;
+const V21_DIAGNOSTICS = {
+  ...V2_DIAGNOSTICS,
+  v21_active_state: "Allocated regime state",
+  v21_state_probability_band: "Entry-state model probability",
+} as const;
+type DiagnosticKey = keyof typeof LEGACY_DIAGNOSTICS | keyof typeof V21_DIAGNOSTICS;
 
 export default function BacktestResearchAnalyticsPanel({ runId }: { runId: number | null | undefined }) {
   const [data, setData] = useState<BacktestResearchAnalyticsResponse | null>(null);
@@ -139,7 +144,7 @@ export default function BacktestResearchAnalyticsPanel({ runId }: { runId: numbe
     (key) => isV2 ? key !== "score_regime_side" : key !== "v2_sleeve_subregime",
   );
   const selectedBreakdown = breakdownKeys.includes(breakdown) ? breakdown : "regime_side";
-  const diagnosticLabels = isV2 ? V2_DIAGNOSTICS : LEGACY_DIAGNOSTICS;
+  const diagnosticLabels = data?.strategy_name === "tradetower_portfolio_v21" ? V21_DIAGNOSTICS : isV2 ? V2_DIAGNOSTICS : LEGACY_DIAGNOSTICS;
   const diagnosticKeys = Object.keys(diagnosticLabels) as DiagnosticKey[];
   const selectedDiagnostic: DiagnosticKey = diagnosticKeys.includes(diagnostic) ? diagnostic : isV2 ? "v2_subregime" : "regime_reason";
   const breakdownRows = useMemo(

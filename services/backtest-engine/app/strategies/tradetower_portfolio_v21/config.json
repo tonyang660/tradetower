@@ -1,0 +1,28 @@
+{
+  "strategy_name": "tradetower_portfolio_v21",
+  "strategy_version": "0.2.0",
+  "strategy_family": "regime_portfolio_research",
+  "description": "V2.1 market-only probabilistic regime classifier and persistent allocator, six unchanged entry sleeves.",
+  "required_timeframes": [
+    "5m",
+    "15m",
+    "1h",
+    "4h"
+  ],
+  "parameters": {
+    "v2_sleeve": {
+      "type": "string",
+      "default": "all",
+      "description": "all, none, trend_long, trend_short, range_long, range_short, breakout_long, breakout_short"
+    },
+    "v2_btc_alignment": {
+      "type": "bool",
+      "default": false,
+      "description": "Require aligned BTC EMA context for non-BTC trend/breakout sleeves; range unaffected."
+    },
+    "v2_model_sha256": {
+      "type": "string",
+      "description": "Immutable model SHA-256 from Phase 19E.2 training."
+    }
+  }
+}

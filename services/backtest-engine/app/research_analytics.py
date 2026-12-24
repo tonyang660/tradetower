@@ -11,6 +11,8 @@ from execution_metrics import score_bucket
 
 
 PHASE19A_RESEARCH_ANALYTICS_VERSION = "phase19a_position_research_analytics_hf1"
+PHASE19E_RESEARCH_ANALYTICS_VERSION = "phase19e_v2_entry_diagnostics_hf2"
+V2_NAME = "tradetower_portfolio_v2"
 
 
 def _number(value: Any, default: float | None = None) -> float | None:
@@ -186,7 +188,50 @@ def _path_metrics(metadata: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _position_record(position: dict[str, Any]) -> dict[str, Any]:
+def _v2_position_diagnostics(position: dict[str, Any], debug: dict[str, Any]) -> dict[str, Any]:
+    v = _mapping(debug.get("v2"))
+    ctx = _mapping(v.get("context"))
+    side = str(position.get("side") or "").lower()
+    direction = ctx.get("direction")
+    side_direction = {"long": 1, "short": -1}.get(side)
+    local = ("neutral" if direction == 0 else
+             "aligned" if direction in (-1, 1) and direction == side_direction else
+             "opposing" if direction in (-1, 1) and side_direction is not None else "not_recorded")
+    btc = v.get("btc_context")
+    btc_relation = ("self_reference" if position.get("symbol") == "BTCUSDT" and btc in {"bullish", "bearish", "neutral"}
+                    else "neutral" if btc == "neutral"
+                    else "aligned" if (btc, side) in {("bullish", "long"), ("bearish", "short")}
+                    else "opposing" if btc in {"bullish", "bearish"} and side_direction is not None
+                    else "not_recorded")
+    corr = _number(v.get("btc_return_correlation72h"), None)
+    corr_band = ("not_recorded" if corr is None else
+                 "negative" if corr < 0 else "0–0.5" if corr < .5 else
+                 "0.5–0.8" if corr < .8 else "0.8–1")
+    plan = _mapping(v.get("plan"))
+    entry, stop, atr = (_number(plan.get("entry")), _number(plan.get("stop")), _number(ctx.get("atr1h")))
+    stop_atr = abs(entry - stop) / atr if entry is not None and stop is not None and atr is not None and atr > 0 else None
+    stop_band = ("not_recorded" if stop_atr is None else
+                 "<1 ATR" if stop_atr < 1 else "1–2 ATR" if stop_atr < 2 else "2+ ATR")
+    model = _mapping(v.get("regime_model"))
+    state = model.get("active_state")
+    probability = _number(_mapping(model.get("probabilities")).get(state), None) if isinstance(state, str) else None
+    probability_band = ("not_recorded" if probability is None else
+                        "45–65%" if probability < .65 else "65–80%" if probability < .80 else "80–90%" if probability < .90 else "90–100%")
+    return {
+        "v21_active_state": str(state or "not_recorded"),
+        "v21_state_probability_band": probability_band,
+        "v2_metadata_present": bool(v),
+        "v2_subregime": str(ctx.get("subregime") or "not_recorded"),
+        "v2_entry_reason": str(v.get("reason") or "not_recorded"),
+        "v2_htf_alignment": local,
+        "v2_btc_context": str(btc or "not_recorded"),
+        "v2_btc_relation": btc_relation,
+        "v2_btc_correlation_band": corr_band,
+        "v2_planned_stop_atr_band": stop_band,
+    }
+
+
+def _position_record(position: dict[str, Any], is_v2: bool = False) -> dict[str, Any]:
     metadata, debug, signal = _position_signal(position)
     candidate = _mapping(debug.get("candidate_filter_context"))
     net = _number(position.get("realized_pnl"), 0.0) or 0.0
@@ -200,21 +245,26 @@ def _position_record(position: dict[str, Any]) -> dict[str, Any]:
     opened = _parse_time(position.get("entry_time"))
     closed = _parse_time(position.get("exit_time"))
     hold_seconds = max(0.0, (closed - opened).total_seconds()) if opened and closed else None
+    v2 = _mapping(debug.get("v2")) if is_v2 else {}
+    v2_diagnostics = _v2_position_diagnostics(position, debug) if is_v2 else {}
     selected_strategy = str(
-        signal.get("selected_strategy")
+        v2.get("sleeve")
+        or signal.get("selected_strategy")
         or _nested(signal, "regime_route", "selected_strategy")
         or metadata.get("selected_strategy")
         or "unknown"
     )
-    score = _number(signal.get("score"), _number(metadata.get("score"), None))
+    # V2.0 uses a fixed eligibility marker, not an alpha score.
+    score = None if is_v2 else _number(signal.get("score"), _number(metadata.get("score"), None))
     return {
+        **v2_diagnostics,
         "position_id": position.get("position_id"),
         "symbol": str(position.get("symbol") or metadata.get("symbol") or "unknown"),
         "side": str(position.get("side") or metadata.get("side") or "unknown").lower(),
-        "entry_regime": str(position.get("regime") or signal.get("regime") or metadata.get("regime") or "unknown"),
+        "entry_regime": str(v2.get("regime") or position.get("regime") or signal.get("regime") or metadata.get("regime") or "unknown"),
         "selected_strategy": selected_strategy,
         "strategy_score": score,
-        "candidate_score": _number(candidate.get("candidate_score"), None),
+        "candidate_score": None if is_v2 else _number(candidate.get("candidate_score"), None),
         "score_bucket": score_bucket(score),
         "net_pnl": net,
         "gross_pnl": gross,
@@ -223,10 +273,10 @@ def _position_record(position: dict[str, Any]) -> dict[str, Any]:
         "initial_risk": initial_risk or None,
         "hold_seconds": hold_seconds,
         "close_reason": str(position.get("exit_reason") or "unknown"),
-        "regime_reason": _position_regime_reason(debug),
-        "bos_status": _position_bos(signal),
-        "htf_context": _position_htf_context(signal),
-        "score_components": _score_components(signal),
+        "regime_reason": str(_nested(v2, "context", "subregime") or "unknown") if is_v2 else _position_regime_reason(debug),
+        "bos_status": "not_recorded" if is_v2 else _position_bos(signal),
+        "htf_context": v2_diagnostics["v2_htf_alignment"] if is_v2 else _position_htf_context(signal),
+        "score_components": {} if is_v2 else _score_components(signal),
         "path": _path_metrics(metadata),
     }
 
@@ -575,7 +625,11 @@ def fetch_backtest_research_analytics(run_id: int) -> dict[str, Any]:
     events = _fetch_rows("backtest_position_events", run_id, "position_id NULLS LAST, sequence_index, event_id")
     log_counts = _fetch_log_event_counts(run_id)
     closed_positions = [position for position in positions if str(position.get("status") or "").lower() == "closed"]
-    records = [_position_record(position) for position in closed_positions]
+    config = _mapping(run.get("config_json"))
+    strategy_name = run.get("strategy_name") or config.get("strategy_name")
+    strategy_version = run.get("strategy_version") or config.get("strategy_version")
+    is_v2 = strategy_name in (V2_NAME, "tradetower_portfolio_v21")
+    records = [_position_record(position, is_v2=is_v2) for position in closed_positions]
 
     signal_available = sum(1 for position in closed_positions if _position_signal(position)[2])
     regime_reason_available = sum(1 for record in records if record["regime_reason"] != "unknown")
@@ -584,8 +638,11 @@ def fetch_backtest_research_analytics(run_id: int) -> dict[str, Any]:
 
     return {
         "ok": True,
-        "version": PHASE19A_RESEARCH_ANALYTICS_VERSION,
+        "version": PHASE19E_RESEARCH_ANALYTICS_VERSION if is_v2 else PHASE19A_RESEARCH_ANALYTICS_VERSION,
         "run_id": run_id,
+        "strategy_name": strategy_name,
+        "strategy_version": strategy_version,
+        "diagnostic_model": "portfolio_v2" if is_v2 else "legacy",
         "position_summary": _summary(records),
         "breakdowns": {
             "side": _breakdown(records, ["side"]),
@@ -593,14 +650,17 @@ def fetch_backtest_research_analytics(run_id: int) -> dict[str, Any]:
             "strategy_side": _breakdown(records, ["selected_strategy", "side"]),
             "regime_strategy": _breakdown(records, ["entry_regime", "selected_strategy"]),
             "symbol_side": _breakdown(records, ["symbol", "side"]),
-            "score_regime_side": _breakdown(records, ["score_bucket", "entry_regime", "side"]),
+            "score_regime_side": [] if is_v2 else _breakdown(records, ["score_bucket", "entry_regime", "side"]),
+            **({"v2_sleeve_subregime": _breakdown(records, ["selected_strategy", "v2_subregime"])} if is_v2 else {}),
         },
         "entry_diagnostics": {
             "regime_reason": _breakdown(records, ["regime_reason"]),
-            "bos_status": _breakdown(records, ["bos_status"]),
+            "bos_status": [] if is_v2 else _breakdown(records, ["bos_status"]),
             "htf_context": _breakdown(records, ["htf_context"]),
             "score_components": _score_component_rows(records),
             "score_comparison": _score_comparison(records),
+            **({key: _breakdown(records, [key]) for key in ("v2_subregime", "v2_entry_reason", "v2_htf_alignment", "v2_btc_context", "v2_btc_relation", "v2_btc_correlation_band", "v2_planned_stop_atr_band")} if is_v2 else {}),
+            **({key: _breakdown(records, [key]) for key in ("v21_active_state", "v21_state_probability_band")} if strategy_name == "tradetower_portfolio_v21" else {}),
             "decision_funnel": _decision_funnel(records, orders, log_counts),
         },
         "outcome_paths": _outcome_paths(records, events),
@@ -614,6 +674,8 @@ def fetch_backtest_research_analytics(run_id: int) -> dict[str, Any]:
             "strategy_signal_coverage": signal_available / len(records) if records else 0.0,
             "regime_reason_positions": regime_reason_available,
             "bos_positions": bos_available,
+            **({"v2_metadata_positions": sum(bool(record.get("v2_metadata_present")) for record in records),
+                "legacy_score_applicable": False, "legacy_bos_applicable": False} if is_v2 else {}),
             "htf_context_positions": htf_available,
             "position_lifecycle_events": bool(events),
             "path_metrics_positions": _path_summary(records)["available_positions"],
@@ -623,5 +685,6 @@ def fetch_backtest_research_analytics(run_id: int) -> dict[str, Any]:
             "entry_regime": "regime persisted when the position was opened",
             "gross_pnl": "position net realized PnL plus total persisted position fees",
             "exit_legs": "used only for fee reconciliation; not counted as independent positions",
+            **({"v2_diagnostics": "Persisted V2 entry-time subregime, local 4h EMA direction and BTC context; BTC relation is descriptive, not the gate outcome. Planned stop band uses decision-time ATR. Score 75 is a compatibility marker, not probability. V2.1 state probabilities are persisted in debug.v2.regime_model."} if is_v2 else {}),
         },
     }

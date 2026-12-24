@@ -5,6 +5,7 @@ from typing import Any
 
 from strategies.registry import canonical_strategy_name, get_strategy_detail, get_strategy_metadata
 from strategies.tradetower_portfolio_v2.settings import v2_errors
+from strategies.tradetower_portfolio_v21.model import errors as v21_errors
 
 
 def _as_list(value: Any) -> list[str]:
@@ -154,6 +155,7 @@ def validate_strategy_payload(payload: dict[str, Any]) -> dict[str, Any]:
             parameter_errors.append(issue)
 
     errors.extend(v2_errors(payload))
+    errors.extend(v21_errors(payload))
 
     # Unknown strategy-like keys are not rejected; this lets backtest run config
     # carry non-strategy settings such as fees, Guardian policy, data mode, etc.

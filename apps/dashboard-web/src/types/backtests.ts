@@ -5,6 +5,7 @@ export type BacktestRunConfig = {
   strategy_version?: string;
   v2_sleeve?: V2Sleeve;
   v2_btc_alignment?: boolean;
+  v2_model_sha256?: string;
   symbols: string[];
   timeframes: string[];
   cycle_timeframe: string;
@@ -269,6 +270,8 @@ export type BacktestResearchAnalyticsResponse = {
     v2_btc_relation?: BacktestResearchBreakdownRow[];
     v2_btc_correlation_band?: BacktestResearchBreakdownRow[];
     v2_planned_stop_atr_band?: BacktestResearchBreakdownRow[];
+    v21_active_state?: BacktestResearchBreakdownRow[];
+    v21_state_probability_band?: BacktestResearchBreakdownRow[];
     score_components?: Array<{
       component: string;
       positions: number;

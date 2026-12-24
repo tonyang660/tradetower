@@ -35,6 +35,8 @@ import BacktestRunInspector from "../components/backtest/BacktestRunInspector";
 
 type PageTab = "run" | "results" | "history";
 const V2_NAME = "tradetower_portfolio_v2";
+const V21_NAME = "tradetower_portfolio_v21";
+const isPortfolioV2 = (name: string) => name === V2_NAME || name === V21_NAME;
 const V2_SLEEVES: { value: V2Sleeve; label: string }[] = [
   { value: "all", label: "All six strategies" },
   { value: "none", label: "No entries (smoke test)" },
@@ -220,7 +222,7 @@ export default function BacktestPage() {
   const [strategies, setStrategies] = useState<StrategyOption[]>([]);
   const [registryLoading, setRegistryLoading] = useState(true);
   const [registryError, setRegistryError] = useState<string | null>(null);
-  const isV2 = config.strategy_name === V2_NAME;
+  const isV2 = isPortfolioV2(config.strategy_name);
   const [strategyDetail, setStrategyDetail] = useState<any | null>(null);
   const [runs, setRuns] = useState<any[]>([]);
   const [running, setRunning] = useState(false);
@@ -331,18 +333,19 @@ export default function BacktestPage() {
   const payload = useMemo<BacktestRunConfig>(() => {
     const symbols = symbolsText.split(",").map((value) => value.trim().toUpperCase()).filter(Boolean);
     const strategyVersion = strategies.find((item) => item.name === config.strategy_name)?.version;
-    const { v2_sleeve, v2_btc_alignment, ...common } = config;
-    const modelConfig = config.strategy_name === V2_NAME
+    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, ...common } = config;
+    const modelConfig = isPortfolioV2(config.strategy_name)
       ? { v2_sleeve: v2_sleeve ?? "all", v2_btc_alignment: v2_btc_alignment ?? false, sl2_enabled: false, research_experiment_enabled: false }
       : {};
-    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, symbols, strategy_version: strategyVersion });
+    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim() } : {}), symbols, strategy_version: strategyVersion });
   }, [config, symbolsText, strategies]);
 
   const validation = useMemo(() => {
     const issues: string[] = [];
     if (registryLoading || registryError || !payload.strategy_version) issues.push("A registered strategy and engine version are required.");
     if (!payload.strategy_name) issues.push("Strategy is required.");
-    if (payload.strategy_name === V2_NAME && !payload.symbols.includes("BTCUSDT")) issues.push("V2 requires BTCUSDT in the symbol universe.");
+    if (isPortfolioV2(payload.strategy_name) && !payload.symbols.includes("BTCUSDT")) issues.push("V2 requires BTCUSDT in the symbol universe.");
+    if (payload.strategy_name === V21_NAME && !/^[0-9a-f]{64}$/.test(payload.v2_model_sha256 ?? "")) issues.push("V2.1 requires the trained model SHA-256.");
     if (!payload.symbols.length) issues.push("At least one symbol is required.");
     if (!payload.timeframes.length) issues.push("At least one timeframe is required.");
     if (payload.cycle_timeframe !== "5m") issues.push("Backtest cycle timeframe must be 5m for production parity.");
@@ -466,7 +469,7 @@ export default function BacktestPage() {
                     <select className={inputClass()} disabled={registryLoading || !strategies.length || running} value={strategies.some((item) => item.name === config.strategy_name) ? config.strategy_name : ""} onChange={(event) => update("strategy_name", event.target.value)}>
                       {!strategies.length ? <option value="">{registryLoading ? "Loading registry..." : "Registry unavailable"}</option> : null}
                       {strategies.map((item) => (
-                        <option key={item.name} value={item.name} className="bg-slate-950">{item.name === V2_NAME ? "TradeTower Portfolio V2" : item.name}</option>
+                        <option key={item.name} value={item.name} className="bg-slate-950">{item.name === V2_NAME ? "TradeTower Portfolio V2.0 (control)" : item.name === V21_NAME ? "TradeTower Portfolio V2.1 (probabilistic)" : item.name}</option>
                       ))}
                     </select>
                     <button type="button" disabled={registryLoading} title="Refresh engine strategy registry" aria-label="Refresh strategy registry" onClick={loadBootstrap} className="rounded-2xl border border-white/10 px-3 text-white/70 disabled:opacity-50"><RefreshCcw size={16} /></button>
@@ -481,6 +484,11 @@ export default function BacktestPage() {
                 </Field>
                 {isV2 ? (
                   <div className="grid gap-3 rounded-2xl border border-cyan-300/15 bg-cyan-400/8 p-3">
+                    {config.strategy_name === V21_NAME ? (
+                      <Field label="V2.1 model SHA-256" hint="Paste the digest printed by Phase 19E.2 training.">
+                        <input className={inputClass()} value={config.v2_model_sha256 ?? ""} onChange={(event) => update("v2_model_sha256", event.target.value)} placeholder="64 lowercase hex characters" />
+                      </Field>
+                    ) : null}
                     <Field label="V2 strategy sleeve">
                       <select className={inputClass()} value={config.v2_sleeve ?? "all"} onChange={(event) => update("v2_sleeve", event.target.value as V2Sleeve)}>
                         {V2_SLEEVES.map((item) => <option key={item.value} value={item.value} className="bg-slate-950">{item.label}</option>)}

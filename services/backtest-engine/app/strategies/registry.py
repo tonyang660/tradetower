@@ -12,12 +12,14 @@ from strategies.regime_adaptive_v1.strategy import RegimeAdaptiveV1Strategy
 from strategies.tradetower_baseline_v1.strategy import TradeTowerBaselineV1Strategy
 from strategies.trend_following_v1.strategy import TrendFollowingV1Strategy
 from strategies.tradetower_portfolio_v2.strategy import TradeTowerPortfolioV2Strategy
+from strategies.tradetower_portfolio_v21.strategy import TradeTowerPortfolioV21Strategy
 
 
 _STRATEGY_FACTORIES = {
     "tradetower_baseline_v1": TradeTowerBaselineV1Strategy,
     "trend_following_v1": TrendFollowingV1Strategy,
     "tradetower_portfolio_v2": TradeTowerPortfolioV2Strategy,
+    "tradetower_portfolio_v21": TradeTowerPortfolioV21Strategy,
     "mean_reversion_v1": MeanReversionV1Strategy,
     "regime_adaptive_v1": RegimeAdaptiveV1Strategy,
     "volatility_breakout_v1": VolatilityBreakoutV1Strategy,
