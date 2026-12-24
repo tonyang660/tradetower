@@ -1,0 +1,28 @@
+"""V2-only run config contract. V1 and other models unchanged."""
+from .core import NAME,VERSION,MODES
+KEYS=("v2_sleeve","v2_btc_alignment")
+DEFAULTS={"v2_sleeve":"all","v2_btc_alignment":False}
+# Fixed reference exit/entry experiment: keep protective orders & guardian/risk, no legacy strategy-specific exits.
+FIXED={"protective_orders_enabled":True,"partial_tp_enabled":True,"tp1_close_pct":50.0,"tp2_close_pct":30.0,"tp3_close_pct":20.0,
+       "entry_order_preference":"limit","entry_market_fallback_enabled":False,"entry_limit_max_wait_attempts":15,
+       "sl2_enabled":False,"adaptive_stop_enabled":False,"adaptive_stop_after_tp1_enabled":False,"adaptive_stop_after_tp2_enabled":False,
+       "regime_change_exit_enabled":False,"volatility_spike_exit_enabled":False,"near_tp_reversal_enabled":False,
+       "research_experiment_enabled":False}
+def normalize_v2_payload(payload):
+    if payload.get("strategy_name")!=NAME:return payload
+    return {**DEFAULTS,**payload,**FIXED}
+def persisted_v2_fields(payload):
+    return {k:payload[k] for k in KEYS} if payload.get("strategy_name")==NAME else {}
+def v2_errors(payload):
+    if payload.get("strategy_name")!=NAME:return []
+    errors=[]
+    if payload.get("v2_sleeve","all") not in MODES:errors.append("invalid_v2_sleeve")
+    if type(payload.get("v2_btc_alignment",False)) is not bool:errors.append("v2_btc_alignment_must_be_boolean")
+    if payload.get("data_mode")!="local_historical_dataset":errors.append("v2_requires_local_historical_dataset")
+    syms=payload.get("symbols",[])
+    if isinstance(syms,str):syms=[syms]
+    if not isinstance(syms,list) or "BTCUSDT" not in {str(s).upper().replace("/","").replace("-","") for s in syms}:errors.append("v2_requires_BTCUSDT_in_symbol_universe")
+    tfs=payload.get("timeframes") or []
+    if isinstance(tfs,str):tfs=[tfs]
+    if not isinstance(tfs,list) or not {"5m","15m","1h","4h"}.issubset(tfs):errors.append("v2_requires_5m_15m_1h_4h")
+    return errors

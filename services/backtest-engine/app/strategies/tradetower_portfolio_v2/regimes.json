@@ -1,0 +1,16 @@
+{
+  "trending": [
+    "trend_long",
+    "trend_short"
+  ],
+  "sideways": [
+    "range_long",
+    "range_short"
+  ],
+  "transition": [
+    "breakout_long",
+    "breakout_short"
+  ],
+  "chop": [],
+  "unknown": []
+}
