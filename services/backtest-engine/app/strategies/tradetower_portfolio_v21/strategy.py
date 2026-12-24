@@ -13,8 +13,9 @@ class TradeTowerPortfolioV21Strategy:
         required_timeframes=["5m","15m","1h","4h"],required_indicators=["EMA20/50 (4h)","EMA20 (1h)","ATR14","price efficiency","range boundaries"],
         tags=["phase19e","experimental","no_live","one_regime_one_sleeve"])
     def __init__(self,config=None):
-        self.config={**DEFAULTS,**(config or {})}
+        self.config={**DEFAULTS,"v2_compression_enabled":True,**(config or {})}
         if self.config["v2_sleeve"] not in C.MODES or type(self.config["v2_btc_alignment"]) is not bool:raise ValueError("invalid V2 config")
+        if type(self.config["v2_compression_enabled"]) is not bool:raise ValueError("v2_compression_enabled_must_be_boolean")
         self.model_sha=self.config.get("v2_model_sha256")
         self.allocator=M.Allocator(M.GaussianFilter(M.load_model(self.model_sha)))
         self._cache_timestamp=None;self._rows_cache={}
@@ -86,6 +87,11 @@ class TradeTowerPortfolioV21Strategy:
         if self.config["v2_sleeve"] not in ("all",sleeve):return decision("V2_SLEEVE_DISABLED",ctx["regime"],macro,sleeve,debug)
         if self.config["v2_btc_alignment"] and symbol!="BTCUSDT" and not sleeve.startswith("range_") and macro!=("bullish" if plan["side"]=="long" else "bearish"):
             return decision("V2_BTC_ALIGNMENT_REJECTED",ctx["regime"],macro,sleeve,debug)
+        # Phase 19E.3.0: suppress only otherwise eligible compression entries.
+        # Preserve filter/allocator updates and independent reversal routing.
+        if state=="compression" and not self.config["v2_compression_enabled"]:
+            debug["compression_ablation"]=True
+            return decision("V21_COMPRESSION_DISABLED",ctx["regime"],macro,sleeve,debug)
         return decision("V2_ENTRY_CANDIDATE",ctx["regime"],macro,sleeve,debug,plan)
     def build_entry_plan(self,snapshot,decision,equity,risk_per_trade_pct):
         if decision.action!="enter":return None

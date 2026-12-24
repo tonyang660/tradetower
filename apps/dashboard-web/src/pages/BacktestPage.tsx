@@ -333,11 +333,11 @@ export default function BacktestPage() {
   const payload = useMemo<BacktestRunConfig>(() => {
     const symbols = symbolsText.split(",").map((value) => value.trim().toUpperCase()).filter(Boolean);
     const strategyVersion = strategies.find((item) => item.name === config.strategy_name)?.version;
-    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, ...common } = config;
+    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, v2_compression_enabled, ...common } = config;
     const modelConfig = isPortfolioV2(config.strategy_name)
       ? { v2_sleeve: v2_sleeve ?? "all", v2_btc_alignment: v2_btc_alignment ?? false, sl2_enabled: false, research_experiment_enabled: false }
       : {};
-    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim() } : {}), symbols, strategy_version: strategyVersion });
+    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim(), v2_compression_enabled: v2_compression_enabled ?? true } : {}), symbols, strategy_version: strategyVersion });
   }, [config, symbolsText, strategies]);
 
   const validation = useMemo(() => {
@@ -498,6 +498,12 @@ export default function BacktestPage() {
                       BTC directional alignment
                       <input type="checkbox" checked={config.v2_btc_alignment ?? false} onChange={(event) => update("v2_btc_alignment", event.target.checked)} className="h-4 w-4 accent-cyan-300" />
                     </label>
+                    {config.strategy_name === V21_NAME ? (
+                      <label className="flex items-center justify-between gap-3 text-sm text-white/80">
+                        <span>Compression entries enabled <span className="block text-xs text-white/50">Disable new compression entries only; classification and reversal remain active.</span></span>
+                        <input type="checkbox" checked={config.v2_compression_enabled ?? true} onChange={(event) => update("v2_compression_enabled", event.target.checked)} className="h-4 w-4 accent-cyan-300" />
+                      </label>
+                    ) : null}
                     <p className="text-xs leading-5 text-white/50">Applies to non-BTC trend and breakout entries. V2 uses fixed protective and partial exits; legacy SL2 and research overrides are disabled.</p>
                   </div>
                 ) : null}

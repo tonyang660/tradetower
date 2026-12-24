@@ -6,6 +6,7 @@ export type BacktestRunConfig = {
   v2_sleeve?: V2Sleeve;
   v2_btc_alignment?: boolean;
   v2_model_sha256?: string;
+  v2_compression_enabled?: boolean;
   symbols: string[];
   timeframes: string[];
   cycle_timeframe: string;

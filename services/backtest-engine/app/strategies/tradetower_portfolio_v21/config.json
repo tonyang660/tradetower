@@ -23,6 +23,11 @@
     "v2_model_sha256": {
       "type": "string",
       "description": "Immutable model SHA-256 from Phase 19E.2 training."
+    },
+    "v2_compression_enabled": {
+      "type": "bool",
+      "default": true,
+      "description": "Enable new compression entries. False suppresses only eligible compression proposals, preserving classifier, allocator, reversal and order management."
     }
   }
 }
