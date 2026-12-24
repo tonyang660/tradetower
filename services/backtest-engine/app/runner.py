@@ -9,6 +9,7 @@ from typing import Any
 from config import DEFAULT_MAX_CYCLES, DEFAULT_RISK_PER_TRADE_PCT, DEFAULT_SLIPPAGE_BPS, DEFAULT_STARTING_CAPITAL
 from strategies.registry import build_strategy
 from strategies.base import StrategyContext
+from strategies.tradetower_portfolio_v2.settings import normalize_v2_payload, persisted_v2_fields
 from strategies.validation import validate_strategy_run_config
 from db import get_conn
 from backtest_storage import RunStorageGuard, runtime_environment
@@ -108,6 +109,7 @@ def _compact_cycle_decision_debug(debug: dict[str, Any] | None) -> dict[str, Any
     snapshot_meta = market_snapshot.get("snapshot_meta", {}) or {}
     data_quality = market_snapshot.get("data_quality", {}) or {}
     return {
+        **({"v2": debug["v2"]} if "v2" in debug else {}),
         "production_parity_version": debug.get("production_parity_version"),
         "snapshot": {
             "schema_version": market_snapshot.get("schema_version"),
@@ -232,7 +234,7 @@ def _normalize_backtest_timeline_payload(payload: dict[str, Any]) -> dict[str, A
 
 
 def _normalize_config(payload: dict[str, Any]) -> dict[str, Any]:
-    payload = _normalize_backtest_timeline_payload(payload)
+    payload = _normalize_backtest_timeline_payload(normalize_v2_payload(payload))
     symbols = payload.get("symbols") or ["BTCUSDT", "ETHUSDT"]
     if isinstance(symbols, str):
         symbols = [symbols]
@@ -350,6 +352,7 @@ def _normalize_config(payload: dict[str, Any]) -> dict[str, Any]:
         "risk_weekly_drawdown_threshold_pct": float(payload.get("risk_weekly_drawdown_threshold_pct", 5.0)),
         "risk_weekly_drawdown_score_penalty": int(payload.get("risk_weekly_drawdown_score_penalty", 10)),
         "risk_base_trade_score_threshold": int(payload.get("risk_base_trade_score_threshold", 75)),
+        **persisted_v2_fields(payload),
         # Backtest-only research gates. They are intentionally inert unless the
         # caller explicitly marks the run as an experiment.
         "research_experiment_enabled": bool(payload.get("research_experiment_enabled", False)),
@@ -2612,7 +2615,8 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
             performance_batch_cycles += 1
             performance_batch_seconds += cycle_seconds
 
-            if cycle_index < 3 or cycle_index % max(1, config["cycle_decision_log_interval"]) == 0:
+            if (cycle_index < 3 or cycle_index % max(1, config["cycle_decision_log_interval"]) == 0
+                    or (config["strategy_name"] == "tradetower_portfolio_v2" and snapshot.timestamp.minute == 0)):
                 cycle_log_started_at = time.perf_counter()
                 _log(run_id, "CYCLE_DECISIONS", "Cycle decisions recorded.", {
                     "cycle_index": cycle_index, "timestamp": snapshot.timestamp.isoformat(),

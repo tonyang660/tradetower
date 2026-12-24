@@ -11,11 +11,13 @@ from strategies.mean_reversion_v1.strategy import MeanReversionV1Strategy
 from strategies.regime_adaptive_v1.strategy import RegimeAdaptiveV1Strategy
 from strategies.tradetower_baseline_v1.strategy import TradeTowerBaselineV1Strategy
 from strategies.trend_following_v1.strategy import TrendFollowingV1Strategy
+from strategies.tradetower_portfolio_v2.strategy import TradeTowerPortfolioV2Strategy
 
 
 _STRATEGY_FACTORIES = {
     "tradetower_baseline_v1": TradeTowerBaselineV1Strategy,
     "trend_following_v1": TrendFollowingV1Strategy,
+    "tradetower_portfolio_v2": TradeTowerPortfolioV2Strategy,
     "mean_reversion_v1": MeanReversionV1Strategy,
     "regime_adaptive_v1": RegimeAdaptiveV1Strategy,
     "volatility_breakout_v1": VolatilityBreakoutV1Strategy,
@@ -50,6 +52,9 @@ def list_strategies(include_details: bool = True) -> list[dict[str, Any]]:
         item = deepcopy(metadata.to_dict())
         if include_details:
             item.update(metadata_payload(canonical))
+        # metadata_payload may expose a manifest object under "version".
+        # Keep the executable version explicit for clients.
+        item["runtime_version"] = metadata.version
         items.append(item)
 
     return sorted(items, key=lambda item: (item["family"], item["name"]))
@@ -79,4 +84,5 @@ def get_strategy_detail(strategy_name: str | None) -> dict[str, Any]:
     return {
         **deepcopy(metadata.to_dict()),
         **metadata_payload(canonical),
+        "runtime_version": metadata.version,
     }

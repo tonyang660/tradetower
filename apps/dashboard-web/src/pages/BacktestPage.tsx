@@ -24,7 +24,7 @@ import {
   startBacktestAsync,
   validateBacktestRunConfig,
 } from "../lib/backtestApi";
-import type { BacktestJobProgress, BacktestRunConfig, BacktestRunResponse, BacktestValidationResponse } from "../types/backtests";
+import type { BacktestJobProgress, BacktestRunConfig, BacktestRunResponse, BacktestValidationResponse, StrategyOption, V2Sleeve } from "../types/backtests";
 import BacktestStrategyDetailPanel from "../components/backtest/BacktestStrategyDetailPanel";
 import BacktestValidationPanel from "../components/backtest/BacktestValidationPanel";
 import BacktestExpandedMetricsPanel from "../components/backtest/BacktestExpandedMetricsPanel";
@@ -34,6 +34,17 @@ import BacktestChartsPanel from "../components/backtest/BacktestChartsPanel";
 import BacktestRunInspector from "../components/backtest/BacktestRunInspector";
 
 type PageTab = "run" | "results" | "history";
+const V2_NAME = "tradetower_portfolio_v2";
+const V2_SLEEVES: { value: V2Sleeve; label: string }[] = [
+  { value: "all", label: "All six strategies" },
+  { value: "none", label: "No entries (smoke test)" },
+  { value: "trend_long", label: "Trend Long" },
+  { value: "trend_short", label: "Trend Short" },
+  { value: "range_long", label: "Range Long" },
+  { value: "range_short", label: "Range Short" },
+  { value: "breakout_long", label: "Breakout Long" },
+  { value: "breakout_short", label: "Breakout Short" },
+];
 
 const DEFAULT_CONFIG: BacktestRunConfig = {
   strategy_name: "tradetower_baseline_v1",
@@ -95,31 +106,24 @@ function asArray(value: unknown): any[] {
   return Array.isArray(value) ? value : [];
 }
 
-function asStringArray(value: unknown, fallback: string[] = []): string[] {
-  if (!Array.isArray(value)) return fallback;
-  const values = value
-    .map((item) => {
-      if (typeof item === "string") return item;
-      if (item && typeof item === "object" && "name" in item) return String((item as any).name);
-      if (item && typeof item === "object" && "strategy_name" in item) return String((item as any).strategy_name);
-      return "";
-    })
-    .filter(Boolean);
-  return values.length ? values : fallback;
-}
-
 function getStrategyObject(payload: any): any {
   if (!payload) return null;
   return payload.strategy ?? payload.detail ?? payload.item ?? payload;
 }
 
-function normalizeStrategies(payload: any): string[] {
-  const merged = [
-    ...asStringArray(payload?.items),
-    ...asStringArray(payload?.strategies),
-    ...asStringArray(payload?.data),
-  ];
-  return Array.from(new Set(merged.length ? merged : ["tradetower_baseline_v1"]));
+function normalizeStrategies(payload: any): StrategyOption[] {
+  if (payload?.ok !== true) throw new Error(payload?.error || "Strategy registry unavailable.");
+  const rows = [...asArray(payload.strategies), ...asArray(payload.items), ...asArray(payload.data)];
+  const options = new Map<string, StrategyOption>();
+  for (const item of rows) {
+    if (!item || typeof item !== "object") continue;
+    const name = item.name ?? item.strategy_name;
+    const version = item.runtime_version ?? (typeof item.version === "string" ? item.version : item.version?.version);
+    if (typeof name !== "string" || !name || typeof version !== "string" || !version) continue;
+    if (!options.has(name)) options.set(name, { name, version });
+  }
+  if (!options.size) throw new Error("Engine did not return a usable strategy registry with versions.");
+  return Array.from(options.values());
 }
 
 function normalizeRuns(payload: any): any[] {
@@ -213,7 +217,10 @@ export default function BacktestPage() {
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
   const [config, setConfig] = useState<BacktestRunConfig>(DEFAULT_CONFIG);
   const [symbolsText, setSymbolsText] = useState(DEFAULT_CONFIG.symbols.join(", "));
-  const [strategies, setStrategies] = useState<string[]>(["tradetower_baseline_v1"]);
+  const [strategies, setStrategies] = useState<StrategyOption[]>([]);
+  const [registryLoading, setRegistryLoading] = useState(true);
+  const [registryError, setRegistryError] = useState<string | null>(null);
+  const isV2 = config.strategy_name === V2_NAME;
   const [strategyDetail, setStrategyDetail] = useState<any | null>(null);
   const [runs, setRuns] = useState<any[]>([]);
   const [running, setRunning] = useState(false);
@@ -232,7 +239,15 @@ export default function BacktestPage() {
   }, []);
 
   useEffect(() => {
-    loadStrategyDetail(config.strategy_name);
+    let cancelled = false;
+    setStrategyDetail(null);
+    setBackendValidation(null);
+    fetchBacktestStrategyDetail(config.strategy_name).then((response) => {
+      if (!cancelled) setStrategyDetail(getStrategyObject(response));
+    }).catch(() => {
+      if (!cancelled) setStrategyDetail(null);
+    });
+    return () => { cancelled = true; };
   }, [config.strategy_name]);
 
   useEffect(() => {
@@ -283,33 +298,22 @@ export default function BacktestPage() {
   }, [activeJobId]);
 
   async function loadBootstrap() {
-    try {
-      const [strategyPayload, runPayload] = await Promise.all([
-        fetchBacktestStrategies(),
-        fetchBacktestRuns(8).catch(() => ({ ok: false, runs: [] })),
-      ]);
-
-      const names = normalizeStrategies(strategyPayload);
-      setStrategies(names);
+    // Registry must not wait for history. Never present a fake baseline-only catalog.
+    setRegistryLoading(true);
+    setRegistryError(null);
+    const catalogTask = fetchBacktestStrategies().then((strategyPayload) => {
+      const options = normalizeStrategies(strategyPayload);
+      setStrategies(options);
+      setConfig((current) => options.some((item) => item.name === current.strategy_name)
+        ? current : { ...current, strategy_name: options[0].name });
+    }).catch((err) => {
+      setStrategies([]);
+      setRegistryError(err instanceof Error ? err.message : "Failed to load strategy registry.");
+    }).finally(() => setRegistryLoading(false));
+    const historyTask = fetchBacktestRuns(8).then((runPayload) => {
       setRuns(normalizeRuns(runPayload));
-
-      if (!names.includes(config.strategy_name) && names[0]) {
-        setConfig((current) => ({ ...current, strategy_name: names[0] }));
-      }
-
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load backtest data");
-    }
-  }
-
-  async function loadStrategyDetail(strategyName: string) {
-    try {
-      const payload = await fetchBacktestStrategyDetail(strategyName);
-      setStrategyDetail(getStrategyObject(payload));
-    } catch {
-      setStrategyDetail(null);
-    }
+    }).catch(() => { /* keep existing history if unavailable */ });
+    await Promise.all([catalogTask, historyTask]);
   }
 
   function update<K extends keyof BacktestRunConfig>(key: K, value: BacktestRunConfig[K]) {
@@ -326,12 +330,19 @@ export default function BacktestPage() {
 
   const payload = useMemo<BacktestRunConfig>(() => {
     const symbols = symbolsText.split(",").map((value) => value.trim().toUpperCase()).filter(Boolean);
-    return normalizeBacktestTimelineConfig({ ...config, symbols });
-  }, [config, symbolsText]);
+    const strategyVersion = strategies.find((item) => item.name === config.strategy_name)?.version;
+    const { v2_sleeve, v2_btc_alignment, ...common } = config;
+    const modelConfig = config.strategy_name === V2_NAME
+      ? { v2_sleeve: v2_sleeve ?? "all", v2_btc_alignment: v2_btc_alignment ?? false, sl2_enabled: false, research_experiment_enabled: false }
+      : {};
+    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, symbols, strategy_version: strategyVersion });
+  }, [config, symbolsText, strategies]);
 
   const validation = useMemo(() => {
     const issues: string[] = [];
+    if (registryLoading || registryError || !payload.strategy_version) issues.push("A registered strategy and engine version are required.");
     if (!payload.strategy_name) issues.push("Strategy is required.");
+    if (payload.strategy_name === V2_NAME && !payload.symbols.includes("BTCUSDT")) issues.push("V2 requires BTCUSDT in the symbol universe.");
     if (!payload.symbols.length) issues.push("At least one symbol is required.");
     if (!payload.timeframes.length) issues.push("At least one timeframe is required.");
     if (payload.cycle_timeframe !== "5m") issues.push("Backtest cycle timeframe must be 5m for production parity.");
@@ -343,9 +354,10 @@ export default function BacktestPage() {
     if (payload.risk_per_trade_pct <= 0) issues.push("Risk per trade must be positive.");
     if (payload.dataset_id <= 0 && payload.data_mode === "local_historical_dataset") issues.push("Dataset ID is required for local historical data.");
     return issues;
-  }, [payload]);
+  }, [payload, registryLoading, registryError]);
 
   async function handleValidateConfig() {
+    if (validation.length > 0) return;
     try {
       setValidatingConfig(true);
       setError(null);
@@ -450,15 +462,37 @@ export default function BacktestPage() {
             <div className="space-y-5">
               <div className="grid gap-3">
                 <Field label="Strategy">
-                  <select className={inputClass()} value={config.strategy_name} onChange={(event) => update("strategy_name", event.target.value)}>
-                    {strategies.map((name) => (
-                      <option key={name} value={name} className="bg-slate-950">{name}</option>
-                    ))}
-                  </select>
+                  <div className="flex gap-2">
+                    <select className={inputClass()} disabled={registryLoading || !strategies.length || running} value={strategies.some((item) => item.name === config.strategy_name) ? config.strategy_name : ""} onChange={(event) => update("strategy_name", event.target.value)}>
+                      {!strategies.length ? <option value="">{registryLoading ? "Loading registry..." : "Registry unavailable"}</option> : null}
+                      {strategies.map((item) => (
+                        <option key={item.name} value={item.name} className="bg-slate-950">{item.name === V2_NAME ? "TradeTower Portfolio V2" : item.name}</option>
+                      ))}
+                    </select>
+                    <button type="button" disabled={registryLoading} title="Refresh engine strategy registry" aria-label="Refresh strategy registry" onClick={loadBootstrap} className="rounded-2xl border border-white/10 px-3 text-white/70 disabled:opacity-50"><RefreshCcw size={16} /></button>
+                  </div>
                 </Field>
-                <Field label="Strategy version">
-                  <input className={inputClass()} value={config.strategy_version ?? ""} onChange={(event) => update("strategy_version", event.target.value)} />
+                {registryError ? <p className="text-sm text-rose-200">{registryError}</p> : null}
+                {!registryLoading && !registryError && strategies.length > 0 && !strategies.some((item) => item.name === V2_NAME) ? (
+                  <p className="text-xs text-amber-200">Portfolio V2 is not registered by the running engine. Check the engine /strategies endpoint and the deployed image, then refresh.</p>
+                ) : null}
+                <Field label="Strategy version" hint="Reported by the running engine.">
+                  <input className={inputClass()} value={payload.strategy_version ?? ""} readOnly />
                 </Field>
+                {isV2 ? (
+                  <div className="grid gap-3 rounded-2xl border border-cyan-300/15 bg-cyan-400/8 p-3">
+                    <Field label="V2 strategy sleeve">
+                      <select className={inputClass()} value={config.v2_sleeve ?? "all"} onChange={(event) => update("v2_sleeve", event.target.value as V2Sleeve)}>
+                        {V2_SLEEVES.map((item) => <option key={item.value} value={item.value} className="bg-slate-950">{item.label}</option>)}
+                      </select>
+                    </Field>
+                    <label className="flex items-center justify-between gap-3 text-sm text-white/80">
+                      BTC directional alignment
+                      <input type="checkbox" checked={config.v2_btc_alignment ?? false} onChange={(event) => update("v2_btc_alignment", event.target.checked)} className="h-4 w-4 accent-cyan-300" />
+                    </label>
+                    <p className="text-xs leading-5 text-white/50">Applies to non-BTC trend and breakout entries. V2 uses fixed protective and partial exits; legacy SL2 and research overrides are disabled.</p>
+                  </div>
+                ) : null}
                 <Field label="Symbols" hint="Comma-separated symbols.">
                   <input className={inputClass()} value={symbolsText} onChange={(event) => setSymbolsText(event.target.value)} />
                 </Field>
@@ -467,7 +501,7 @@ export default function BacktestPage() {
               <div>
                 <div className="mb-2 text-xs font-medium uppercase tracking-[0.16em] text-white/40">Timeframes</div>
                 <div className="mb-2 rounded-2xl border border-cyan-300/15 bg-cyan-400/10 p-3 text-xs leading-5 text-cyan-100/80">
-                  Cycle: 5m · Decision: 5m · Execution: logical 1m · Primary strategy TF: 15m
+                  {isV2 ? "Cycle: 5m · Entry decision: hourly close · Structure: 4h · Execution: logical 1m on 5m data" : "Cycle: 5m · Decision: 5m · Execution: logical 1m · Primary strategy TF: 15m"}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {TIMEFRAME_OPTIONS.map((timeframe) => {
@@ -517,7 +551,7 @@ export default function BacktestPage() {
                 </Field>
               </div>
 
-              <div className="rounded-2xl border border-amber-300/15 bg-amber-500/8 p-4">
+              {!isV2 ? <div className="rounded-2xl border border-amber-300/15 bg-amber-500/8 p-4">
                 <label className="flex items-center justify-between gap-3 text-sm text-amber-100/80">
                   <span>
                     <span className="block font-medium">Controlled research experiment</span>
@@ -578,7 +612,7 @@ export default function BacktestPage() {
                     </select>
                   </Field>
                 </div>
-              </div>
+              </div> : null}
 
               {validation.length ? (
                 <div className="rounded-2xl border border-amber-300/20 bg-amber-400/10 p-3 text-sm text-amber-100">

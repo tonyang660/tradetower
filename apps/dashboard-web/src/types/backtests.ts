@@ -1,6 +1,10 @@
+export type V2Sleeve = "all" | "none" | "trend_long" | "trend_short" | "range_long" | "range_short" | "breakout_long" | "breakout_short";
+
 export type BacktestRunConfig = {
   strategy_name: string;
   strategy_version?: string;
+  v2_sleeve?: V2Sleeve;
+  v2_btc_alignment?: boolean;
   symbols: string[];
   timeframes: string[];
   cycle_timeframe: string;
@@ -37,7 +41,7 @@ export type BacktestRunConfig = {
 
 export type StrategyListResponse = {
   ok: boolean;
-  strategies?: string[];
+  strategies?: Array<string | (Omit<StrategyOption, "version"> & { version?: string | { version?: string }; runtime_version?: string })>;
   items?: StrategyOption[];
   error?: string;
 };

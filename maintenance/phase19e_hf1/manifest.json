@@ -1,0 +1,89 @@
+{
+  "files": {
+    "apps/dashboard-web/src/pages/BacktestPage.tsx": {
+      "target": "845b22bbbb0cdc827baa988235c11845a675a8527abf84e1c2c5618881e68108",
+      "allowed": [
+        "9ee3ad63478b73959bf064f2d32521ad22a7250d78cf6155dff3dbbf75f77dab",
+        "dda0be924e6cf8d404a724adbaa288b44ba24fbb718c4d248e8781d15ecd5ded"
+      ],
+      "may_create": false
+    },
+    "apps/dashboard-web/src/types/backtests.ts": {
+      "target": "f7f8792f9f65459e82f530bfdcaa652635e4d2a3834d422280499f2a576298cf",
+      "allowed": [
+        "d054139578bc9cd4cd7ed7685646851f7dae90da672e6a04d98bb36e4a3de53b",
+        "ffeb7d14cae8635ae99e5ffc7e556782119910d552ee7f3f71973ef601bddde6"
+      ],
+      "may_create": false
+    },
+    "services/backtest-engine/app/runner.py": {
+      "target": "0f26c6e62ed43e59aa7b1c5835413a98c505173411f5315be39f41dd23999e02",
+      "allowed": [
+        "0f26c6e62ed43e59aa7b1c5835413a98c505173411f5315be39f41dd23999e02",
+        "3f145857cce29cc139bbbd5d38b7862c8072bcd41cb4367590ca06cd3b91b7e4"
+      ],
+      "may_create": false
+    },
+    "services/backtest-engine/app/strategies/registry.py": {
+      "target": "cb8ca2a686ad571a79aeacb5401a505505a0ebdd9d38f12d0177fe0750e44136",
+      "allowed": [
+        "39c4a97c6be92f0a48f1c25e7d5025f0b43c835cac2f6ed4b390f5fa9b84a51f",
+        "730877ead779630a17a5cbca1744a84c54bc1f2930350b48f6d0d0271a90ee5a"
+      ],
+      "may_create": false
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/__init__.py": {
+      "target": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "allowed": [],
+      "may_create": true
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/config.json": {
+      "target": "b47487b1850be1c211dbf50eba30f874ed456c897b14d1efc2b6b9e7a0f65d0d",
+      "allowed": [],
+      "may_create": true
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/core.py": {
+      "target": "04091ae328ef63728b68ae9584062c47bb38ccf4773ef3f00424fd5d1b838f22",
+      "allowed": [],
+      "may_create": true
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/regimes.json": {
+      "target": "fd55996a3f6aace634fcd7ec3a9d9d639a612769122d4833fb04f0ac1b87a6b4",
+      "allowed": [],
+      "may_create": true
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/settings.py": {
+      "target": "8a03e4cddc26999f641c712aecbd52f9dc5fed9142079ecd9c545d372bca6995",
+      "allowed": [],
+      "may_create": true
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/strategy.py": {
+      "target": "1e31a50a86215b5a197aee1e29b81dc43b7457aad3c0b33b1ae557a06a1b2e13",
+      "allowed": [],
+      "may_create": true
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/version.json": {
+      "target": "c4652ac9b1f23e0abd71987eece32dba8dd41815210f0c0569d90c17f53fc651",
+      "allowed": [],
+      "may_create": true
+    },
+    "services/backtest-engine/app/strategies/validation.py": {
+      "target": "480d92eb03470354f12c15dd798af9ea77c72163720d3fa31a6a7f40c38ef420",
+      "allowed": [
+        "480d92eb03470354f12c15dd798af9ea77c72163720d3fa31a6a7f40c38ef420",
+        "e022d1c6baf9ab13a68a459e776a39d830131ce9b4e4b4c3b9af86d03c6e05d4"
+      ],
+      "may_create": false
+    }
+  },
+  "dependencies": {
+    "services/backtest-engine/app/strategies/base.py": "f438fafc246eb5af1c375e9aef0867d69784b50be310ff71ecc4207e561a88bd",
+    "services/backtest-engine/app/strategies/config_loader.py": "4bd0af8437c3565fc63e363cc8dbeb90fa5e9d824c8bf6c056cdcebb65352683",
+    "services/backtest-engine/app/market_snapshot.py": "9c27134633c66e3460b898d2cb9a201dd48de27b035ee7d7014dc08b6abb4f54",
+    "services/backtest-engine/app/production_risk.py": "f4df110c01a2467e1d26b360bfb5034685b2b5427235d7710122797da42a9c8c",
+    "services/backtest-engine/app/entry_order_simulator.py": "137f9ab501a816f775a22250132c9de8f0ef9b6765c27b5f3f03ddcdf850f0e8",
+    "services/backtest-engine/app/protective_order_simulator.py": "147e2e9a6b7092183ec729293c5dfe2d4bef9f1b7d9c145b92c664d23d99329c",
+    "services/backtest-engine/app/partial_tp_simulator.py": "47d9dcc16e13bd18d5ba23a4ba3524de0c60a05d1e6a3df88b2075f5b414cc9e",
+    "services/backtest-engine/app/datasets/local_feed.py": "3668a979a64586228f0c6b09ec82e7b80628c08c5fe483dcacc599f9f6d150da"
+  }
+}
