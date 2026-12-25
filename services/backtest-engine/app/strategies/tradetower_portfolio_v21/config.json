@@ -33,6 +33,11 @@
       "type": "string",
       "default": "1h",
       "description": "1h reference entries or 5m fresh triggers against frozen hourly setup (Phase 19E.3.1). Classifier remains hourly."
+    },
+    "v21_range_mode": {
+      "type": "string",
+      "default": "legacy",
+      "description": "legacy reference or sweep_reclaim: failed hourly boundary breach in a balanced range, with planned midpoint exits. Requires 1h entry clock."
     }
   }
 }

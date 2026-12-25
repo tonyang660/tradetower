@@ -333,11 +333,11 @@ export default function BacktestPage() {
   const payload = useMemo<BacktestRunConfig>(() => {
     const symbols = symbolsText.split(",").map((value) => value.trim().toUpperCase()).filter(Boolean);
     const strategyVersion = strategies.find((item) => item.name === config.strategy_name)?.version;
-    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, v2_compression_enabled, v21_entry_timeframe, ...common } = config;
+    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, v2_compression_enabled, v21_entry_timeframe, v21_range_mode, ...common } = config;
     const modelConfig = isPortfolioV2(config.strategy_name)
       ? { v2_sleeve: v2_sleeve ?? "all", v2_btc_alignment: v2_btc_alignment ?? false, sl2_enabled: false, research_experiment_enabled: false }
       : {};
-    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim(), v2_compression_enabled: v2_compression_enabled ?? true, v21_entry_timeframe: v21_entry_timeframe ?? "1h" } : {}), symbols, strategy_version: strategyVersion });
+    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim(), v2_compression_enabled: v2_compression_enabled ?? true, v21_entry_timeframe: v21_entry_timeframe ?? "1h", v21_range_mode: v21_range_mode ?? "legacy" } : {}), symbols, strategy_version: strategyVersion });
   }, [config, symbolsText, strategies]);
 
   const validation = useMemo(() => {
@@ -346,6 +346,7 @@ export default function BacktestPage() {
     if (!payload.strategy_name) issues.push("Strategy is required.");
     if (isPortfolioV2(payload.strategy_name) && !payload.symbols.includes("BTCUSDT")) issues.push("V2 requires BTCUSDT in the symbol universe.");
     if (payload.strategy_name === V21_NAME && !/^[0-9a-f]{64}$/.test(payload.v2_model_sha256 ?? "")) issues.push("V2.1 requires the trained model SHA-256.");
+    if (payload.strategy_name === V21_NAME && payload.v21_range_mode === "sweep_reclaim" && payload.v21_entry_timeframe !== "1h") issues.push("Sweep/reclaim requires the hourly entry trigger.");
     if (!payload.symbols.length) issues.push("At least one symbol is required.");
     if (!payload.timeframes.length) issues.push("At least one timeframe is required.");
     if (payload.cycle_timeframe !== "5m") issues.push("Backtest cycle timeframe must be 5m for production parity.");
@@ -494,6 +495,14 @@ export default function BacktestPage() {
                         <select className={inputClass()} value={config.v21_entry_timeframe ?? "1h"} onChange={(event) => update("v21_entry_timeframe", event.target.value as "1h" | "5m")}>
                           <option value="1h">1h — reference</option>
                           <option value="5m">5m — experimental</option>
+                        </select>
+                      </Field>
+                    ) : null}
+                    {config.strategy_name === V21_NAME ? (
+                      <Field label="Range strategy" hint="Sweep/reclaim uses hourly failed breaches and planned midpoint exits. Requires 1h entry trigger.">
+                        <select className={inputClass()} value={config.v21_range_mode ?? "legacy"} onChange={(event) => update("v21_range_mode", event.target.value as "legacy" | "sweep_reclaim")}>
+                          <option value="legacy">Legacy — reference</option>
+                          <option value="sweep_reclaim">Sweep / reclaim — experimental</option>
                         </select>
                       </Field>
                     ) : null}
