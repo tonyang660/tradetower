@@ -2,7 +2,7 @@
   "strategy_name": "tradetower_portfolio_v21",
   "strategy_version": "0.2.0",
   "strategy_family": "regime_portfolio_research",
-  "description": "V2.1 market-only probabilistic regime classifier and persistent allocator, six unchanged entry sleeves.",
+  "description": "V2.1 market-only probabilistic regime classifier and persistent allocator, six entry sleeves with opt-in research variants.",
   "required_timeframes": [
     "5m",
     "15m",
@@ -37,7 +37,7 @@
     "v21_range_mode": {
       "type": "string",
       "default": "legacy",
-      "description": "legacy reference or sweep_reclaim: failed hourly boundary breach in a balanced range, with planned midpoint exits. Requires 1h entry clock."
+      "description": "legacy reference; sweep_reclaim: hourly failed breach and midpoint exits; sweep_retest_short: single next-hour retest; sweep_or_edge_short: original sweep plus a balanced upper-quartile bearish no-sweep entry. Both new modes require isolated range_short and fixed trend management; non-legacy modes require 1h entry."
     },
     "v21_trend_management": {
       "type": "string",

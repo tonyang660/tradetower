@@ -25,8 +25,10 @@ def v2_errors(payload):
     if payload.get("strategy_name")=="tradetower_portfolio_v21":
         if payload.get("v21_trend_management","fixed") not in ("fixed","tp1_half_risk"):errors.append("invalid_v21_trend_management")
         if payload.get("v21_trend_management","fixed")=="tp1_half_risk" and payload.get("v21_entry_timeframe","1h")!="1h":errors.append("v21_trend_management_requires_hourly_entry")
-        if payload.get("v21_range_mode","legacy") not in ("legacy","sweep_reclaim"):errors.append("invalid_v21_range_mode")
-        if payload.get("v21_range_mode","legacy")=="sweep_reclaim" and payload.get("v21_entry_timeframe","1h")!="1h":errors.append("v21_sweep_reclaim_requires_hourly_entry")
+        if payload.get("v21_range_mode","legacy") not in ("legacy","sweep_reclaim","sweep_retest_short","sweep_or_edge_short"):errors.append("invalid_v21_range_mode")
+        if payload.get("v21_range_mode","legacy") in ("sweep_reclaim","sweep_retest_short","sweep_or_edge_short") and payload.get("v21_entry_timeframe","1h")!="1h":errors.append("v21_sweep_reclaim_requires_hourly_entry")
+        if payload.get("v21_range_mode") in ("sweep_retest_short","sweep_or_edge_short") and (payload.get("v2_sleeve","all")!="range_short" or payload.get("v21_trend_management","fixed")!="fixed"):
+            errors.append("v21_range_reconstruction_requires_isolated_range_short_fixed_management")
     if payload.get("data_mode")!="local_historical_dataset":errors.append("v2_requires_local_historical_dataset")
     syms=payload.get("symbols",[])
     if isinstance(syms,str):syms=[syms]

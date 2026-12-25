@@ -1,0 +1,62 @@
+{
+  "files": {
+    "apps/dashboard-web/src/pages/BacktestPage.tsx": {
+      "target": "4be27aa9b115a25adb8e341fcba0f581da842fed7dd02850b46c5aa9037b1575",
+      "allowed": [
+        "198d62c7f956dfe07cdc19be33cde903578c935dbbfaa31b05e3bc13b6f7f30f"
+      ],
+      "may_create": false
+    },
+    "apps/dashboard-web/src/types/backtests.ts": {
+      "target": "d7f562cb965e50a2eb3fe07dc17f6fe94c325986248db143de71c1770281193c",
+      "allowed": [
+        "478b87b86c87f4b4137e2df49227fc8f9010075e37371fa2178dcb749dac2c0b"
+      ],
+      "may_create": false
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/settings.py": {
+      "target": "ded79190225379f016f0e233285172f952bd40fdeb1bc1238d32a00da25c6001",
+      "allowed": [
+        "4ff48ec5833009d32f869daced4c84c70e19f51aac71af735020a4b6a876273a"
+      ],
+      "may_create": false
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/config.json": {
+      "target": "b91837799a27eae1a4b05ab7e759509d34708473946eab8f808959498515e7a2",
+      "allowed": [
+        "e5c7620db3a3f2b82ab7292b4dd102206e0aa7601c3ffa682795c2dbbb0e7709"
+      ],
+      "may_create": false
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/range_edge.py": {
+      "target": "fa172a675378c8e4cb615702a4ed0c36372cc38fe6fa64316e5b5d80c2852459",
+      "allowed": [],
+      "may_create": true
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/range_retest.py": {
+      "target": "f9ad1ea0afc83df391cc985d61d42737e5e8fd5616383fe6e42218b09126cf87",
+      "allowed": [],
+      "may_create": true
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/strategy.py": {
+      "target": "078f3fc078540416f0372f7a53891287723ed62088349ba6bb09839994e8e266",
+      "allowed": [
+        "f89db230985af75b9bca58808ddd116b74d5ebd306a3f9fc8aeaf01dd4387f9d"
+      ],
+      "may_create": false
+    }
+  },
+  "dependencies": {
+    "services/backtest-engine/app/backtest_export.py": "1213be9def72846211a366ee615de4846ae4b576a0322dc523ab00b9f6837dc3",
+    "services/backtest-engine/app/main.py": "80a6a15942532f78e0555a820a819e38893b6111cd477f60e3372781afd791c9",
+    "services/backtest-engine/app/market_snapshot.py": "9c27134633c66e3460b898d2cb9a201dd48de27b035ee7d7014dc08b6abb4f54",
+    "services/backtest-engine/app/runner.py": "8349e043f32f1a207208c687619a553a81dfa062e4fabcfe44e321eca321f10e",
+    "services/backtest-engine/app/strategies/base.py": "f438fafc246eb5af1c375e9aef0867d69784b50be310ff71ecc4207e561a88bd",
+    "services/backtest-engine/app/strategies/registry.py": "37f41b6709bca29874ab2f208dcf3f62ebee174d8dd472c7a75f823793bb109a",
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/core.py": "04091ae328ef63728b68ae9584062c47bb38ccf4773ef3f00424fd5d1b838f22",
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/entry_timing.py": "67331363345adf8d1b80db4c5b2bcb63d328fd3db098ea10f42b3309055adf89",
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/model.py": "5fc206f527c54bc4b6ade9b81b3e421609a1d21c21f78fc2c6b81ab22bf4b67a",
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/range_reversion.py": "251fd47ead27946d50101dfdc68a4a454740a9bbf31f16ffd31d5a63ef468b21",
+    "services/backtest-engine/app/strategies/validation.py": "c3f41ed2effebf14548c66750f9d6f9f3f7a4f7515ba727fc6df1c3a3b3f7016"
+  }
+}

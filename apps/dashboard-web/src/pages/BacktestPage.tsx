@@ -347,7 +347,8 @@ export default function BacktestPage() {
     if (isPortfolioV2(payload.strategy_name) && !payload.symbols.includes("BTCUSDT")) issues.push("V2 requires BTCUSDT in the symbol universe.");
     if (payload.strategy_name === V21_NAME && !/^[0-9a-f]{64}$/.test(payload.v2_model_sha256 ?? "")) issues.push("V2.1 requires the trained model SHA-256.");
     if (payload.strategy_name === V21_NAME && payload.v21_trend_management === "tp1_half_risk" && payload.v21_entry_timeframe !== "1h") issues.push("Trend TP1 half-risk management requires the hourly entry trigger.");
-    if (payload.strategy_name === V21_NAME && payload.v21_range_mode === "sweep_reclaim" && payload.v21_entry_timeframe !== "1h") issues.push("Sweep/reclaim requires the hourly entry trigger.");
+    if (payload.strategy_name === V21_NAME && (payload.v21_range_mode === "sweep_reclaim" || payload.v21_range_mode === "sweep_retest_short" || payload.v21_range_mode === "sweep_or_edge_short") && payload.v21_entry_timeframe !== "1h") issues.push("Sweep/reclaim and retest require the hourly entry trigger.");
+    if (payload.strategy_name === V21_NAME && (payload.v21_range_mode === "sweep_retest_short" || payload.v21_range_mode === "sweep_or_edge_short") && (payload.v2_sleeve !== "range_short" || payload.v21_trend_management !== "fixed")) issues.push("Range Short reconstruction requires the isolated Range Short sleeve and fixed trend management.");
     if (!payload.symbols.length) issues.push("At least one symbol is required.");
     if (!payload.timeframes.length) issues.push("At least one timeframe is required.");
     if (payload.cycle_timeframe !== "5m") issues.push("Backtest cycle timeframe must be 5m for production parity.");
@@ -500,10 +501,12 @@ export default function BacktestPage() {
                       </Field>
                     ) : null}
                     {config.strategy_name === V21_NAME ? (
-                      <Field label="Range strategy" hint="Sweep/reclaim uses hourly failed breaches and planned midpoint exits. Requires 1h entry trigger.">
-                        <select className={inputClass()} value={config.v21_range_mode ?? "legacy"} onChange={(event) => update("v21_range_mode", event.target.value as "legacy" | "sweep_reclaim")}>
+                      <Field label="Range strategy" hint="Sweep/reclaim uses hourly failed breaches and midpoint exits. Short reconstruction modes require the Range Short sleeve, fixed trend management and 1h entries.">
+                        <select className={inputClass()} value={config.v21_range_mode ?? "legacy"} onChange={(event) => update("v21_range_mode", event.target.value as "legacy" | "sweep_reclaim" | "sweep_retest_short" | "sweep_or_edge_short")}>
                           <option value="legacy">Legacy — reference</option>
                           <option value="sweep_reclaim">Sweep / reclaim — experimental</option>
+                          <option value="sweep_retest_short">Sweep / short retest — sparse research variant</option>
+                          <option value="sweep_or_edge_short">Sweep + upper-edge short — isolated experiment</option>
                         </select>
                       </Field>
                     ) : null}

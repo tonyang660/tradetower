@@ -8,11 +8,13 @@ from strategies.tradetower_portfolio_v2 import core as C
 from . import model as M
 from . import entry_timing as T
 from . import range_reversion as R
+from . import range_retest as RR
+from . import range_edge as RE
 from strategies.tradetower_portfolio_v2.settings import DEFAULTS
 
 class TradeTowerPortfolioV21Strategy:
     metadata=StrategyMetadata(name=M.NAME,version=M.VERSION,family="regime_portfolio_research",
-        description="V2.1 market-only Gaussian Markov regime filter; persistent exclusive allocator; unchanged V2 sleeves. Research only.",
+        description="V2.1 market-only Gaussian Markov regime filter; persistent exclusive allocator; opt-in range sleeve research variants. Research only.",
         required_timeframes=["5m","15m","1h","4h"],required_indicators=["EMA20/50 (4h)","EMA20 (1h)","ATR14","price efficiency","range boundaries"],
         tags=["phase19e","experimental","no_live","one_regime_one_sleeve"])
     def __init__(self,config=None):
@@ -20,8 +22,11 @@ class TradeTowerPortfolioV21Strategy:
         if self.config["v2_sleeve"] not in C.MODES or type(self.config["v2_btc_alignment"]) is not bool:raise ValueError("invalid V2 config")
         if type(self.config["v2_compression_enabled"]) is not bool:raise ValueError("v2_compression_enabled_must_be_boolean")
         if self.config["v21_entry_timeframe"] not in ("1h","5m"):raise ValueError("invalid_v21_entry_timeframe")
-        if self.config["v21_range_mode"] not in R.MODES:raise ValueError("invalid_v21_range_mode")
-        if self.config["v21_range_mode"]==R.MODE and self.config["v21_entry_timeframe"]!="1h":raise ValueError("v21_sweep_reclaim_requires_hourly_entry")
+        if self.config["v21_range_mode"] not in (*R.MODES,RR.MODE,RE.MODE):raise ValueError("invalid_v21_range_mode")
+        if self.config["v21_range_mode"] in (R.MODE,RR.MODE,RE.MODE) and self.config["v21_entry_timeframe"]!="1h":raise ValueError("v21_sweep_reclaim_requires_hourly_entry")
+        if self.config["v21_range_mode"] in (RR.MODE,RE.MODE) and (self.config["v2_sleeve"]!="range_short" or self.config.get("v21_trend_management","fixed")!="fixed"):
+            raise ValueError("v21_range_reconstruction_requires_isolated_range_short_fixed_management")
+        self._range_retest=RR.Router() if self.config["v21_range_mode"]==RR.MODE else None
         self._timing_setups={};self._timing_counts=Counter()
         self._decision_timestamp=None;self._cycle_decisions={}
         self.model_sha=self.config.get("v2_model_sha256")
@@ -37,7 +42,19 @@ class TradeTowerPortfolioV21Strategy:
         return self._rows_cache[key]
     def evaluate_symbol(self,snapshot:MarketSnapshot,symbol:str,context:StrategyContext|None=None):
         if self.config["v21_entry_timeframe"]=="1h":
-            return self._evaluate_symbol(snapshot,symbol,context)
+            if self._range_retest is None:
+                return self._evaluate_symbol(snapshot,symbol,context)
+            t=snapshot.timestamp.astimezone(timezone.utc);symbol=str(symbol).upper()
+            if t.minute or t.second or t.microsecond:
+                return self._evaluate_symbol(snapshot,symbol,context)
+            # Cache hourly decisions, including arm/expiry, for repeated consumers.
+            if self._decision_timestamp!=t:
+                self._cycle_decisions={};self._decision_timestamp=t
+            if symbol not in self._cycle_decisions:
+                reference=self._evaluate_symbol(snapshot,symbol,context)
+                bar=C.window(self._rows(snapshot,symbol,"1h"),t,C.H,1) if symbol in self._range_retest.pending else None
+                self._cycle_decisions[symbol]=self._range_retest.evaluate(reference,t,bar[-1] if bar else None)
+            return self._cycle_decisions[symbol]
         # Idempotent per-symbol per-cycle evaluation; repeated consumers see the same result.
         t=snapshot.timestamp.astimezone(timezone.utc);symbol=str(symbol).upper()
         if self._decision_timestamp!=t:
@@ -85,9 +102,12 @@ class TradeTowerPortfolioV21Strategy:
                 debug["entry_timing"].update(previous_open=previous.opened.isoformat(),
                     trigger_open=trigger.opened.isoformat(),trigger_close=t.isoformat())
                 plan=T.route(prior,previous,trigger,ctx)
-            elif state=="sideways" and self.config["v21_range_mode"]==R.MODE:
+            elif state=="sideways" and self.config["v21_range_mode"] in (R.MODE,RR.MODE,RE.MODE):
                 plan,range_debug=R.route(prior,trigger,ctx)
                 debug={**debug,"range_research":range_debug}
+                if self.config["v21_range_mode"]==RE.MODE:
+                    plan,edge_debug=RE.extend(plan,range_debug)
+                    if edge_debug is not None:debug["range_edge_research"]=edge_debug
             else:
                 plan=C.route(prior,trigger,ctx)
             sleeve=plan.get("sleeve")

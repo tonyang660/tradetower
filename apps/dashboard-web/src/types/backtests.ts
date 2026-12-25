@@ -8,7 +8,7 @@ export type BacktestRunConfig = {
   v2_model_sha256?: string;
   v2_compression_enabled?: boolean;
   v21_entry_timeframe?: "1h" | "5m";
-  v21_range_mode?: "legacy" | "sweep_reclaim";
+  v21_range_mode?: "legacy" | "sweep_reclaim" | "sweep_retest_short" | "sweep_or_edge_short";
   v21_trend_management?: "fixed" | "tp1_half_risk";
   symbols: string[];
   timeframes: string[];
