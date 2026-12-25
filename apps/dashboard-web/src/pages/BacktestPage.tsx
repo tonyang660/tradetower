@@ -333,11 +333,11 @@ export default function BacktestPage() {
   const payload = useMemo<BacktestRunConfig>(() => {
     const symbols = symbolsText.split(",").map((value) => value.trim().toUpperCase()).filter(Boolean);
     const strategyVersion = strategies.find((item) => item.name === config.strategy_name)?.version;
-    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, v2_compression_enabled, v21_entry_timeframe, v21_range_mode, ...common } = config;
+    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, v2_compression_enabled, v21_entry_timeframe, v21_range_mode, v21_trend_management, ...common } = config;
     const modelConfig = isPortfolioV2(config.strategy_name)
       ? { v2_sleeve: v2_sleeve ?? "all", v2_btc_alignment: v2_btc_alignment ?? false, sl2_enabled: false, research_experiment_enabled: false }
       : {};
-    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim(), v2_compression_enabled: v2_compression_enabled ?? true, v21_entry_timeframe: v21_entry_timeframe ?? "1h", v21_range_mode: v21_range_mode ?? "legacy" } : {}), symbols, strategy_version: strategyVersion });
+    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim(), v2_compression_enabled: v2_compression_enabled ?? true, v21_entry_timeframe: v21_entry_timeframe ?? "1h", v21_range_mode: v21_range_mode ?? "legacy", v21_trend_management: v21_trend_management ?? "fixed" } : {}), symbols, strategy_version: strategyVersion });
   }, [config, symbolsText, strategies]);
 
   const validation = useMemo(() => {
@@ -346,6 +346,7 @@ export default function BacktestPage() {
     if (!payload.strategy_name) issues.push("Strategy is required.");
     if (isPortfolioV2(payload.strategy_name) && !payload.symbols.includes("BTCUSDT")) issues.push("V2 requires BTCUSDT in the symbol universe.");
     if (payload.strategy_name === V21_NAME && !/^[0-9a-f]{64}$/.test(payload.v2_model_sha256 ?? "")) issues.push("V2.1 requires the trained model SHA-256.");
+    if (payload.strategy_name === V21_NAME && payload.v21_trend_management === "tp1_half_risk" && payload.v21_entry_timeframe !== "1h") issues.push("Trend TP1 half-risk management requires the hourly entry trigger.");
     if (payload.strategy_name === V21_NAME && payload.v21_range_mode === "sweep_reclaim" && payload.v21_entry_timeframe !== "1h") issues.push("Sweep/reclaim requires the hourly entry trigger.");
     if (!payload.symbols.length) issues.push("At least one symbol is required.");
     if (!payload.timeframes.length) issues.push("At least one timeframe is required.");
@@ -506,6 +507,14 @@ export default function BacktestPage() {
                         </select>
                       </Field>
                     ) : null}
+                    {config.strategy_name === V21_NAME ? (
+                      <Field label="Trend exit management" hint="After actual TP1 fill, tighten the remaining trend position's existing stop to half its original risk. Other sleeves and TP2 are unchanged.">
+                        <select className={inputClass()} value={config.v21_trend_management ?? "fixed"} onChange={(event) => update("v21_trend_management", event.target.value as "fixed" | "tp1_half_risk")}>
+                          <option value="fixed">Fixed — reference</option>
+                          <option value="tp1_half_risk">TP1 half-risk — experimental</option>
+                        </select>
+                      </Field>
+                    ) : null}
                     <Field label="V2 strategy sleeve">
                       <select className={inputClass()} value={config.v2_sleeve ?? "all"} onChange={(event) => update("v2_sleeve", event.target.value as V2Sleeve)}>
                         {V2_SLEEVES.map((item) => <option key={item.value} value={item.value} className="bg-slate-950">{item.label}</option>)}
@@ -521,7 +530,7 @@ export default function BacktestPage() {
                         <input type="checkbox" checked={config.v2_compression_enabled ?? true} onChange={(event) => update("v2_compression_enabled", event.target.checked)} className="h-4 w-4 accent-cyan-300" />
                       </label>
                     ) : null}
-                    <p className="text-xs leading-5 text-white/50">Applies to non-BTC trend and breakout entries. V2 uses fixed protective and partial exits; legacy SL2 and research overrides are disabled.</p>
+                    <p className="text-xs leading-5 text-white/50">Applies to non-BTC trend and breakout entries. V2 uses protective and partial exits; V2.1 can opt into trend-only TP1 management. Legacy SL2 and research overrides are disabled.</p>
                   </div>
                 ) : null}
                 <Field label="Symbols" hint="Comma-separated symbols.">

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, asdict
 from typing import Any
+from math import isfinite
 
 PHASE18_ADAPTIVE_STOP_MODEL_VERSION = "phase18i_hf1_adaptive_stop_parity"
+V21_TREND_STOP_VERSION = "phase19e33_trend_tp1_half_risk_v1"
 
 
 def _float(value: Any, default: float = 0.0) -> float:
@@ -30,6 +32,17 @@ class AdaptiveStopConfig:
 
 def adaptive_stop_model_contract(config: dict[str, Any] | None = None) -> dict[str, Any]:
     cfg = AdaptiveStopConfig.from_config(config or {})
+    if (config or {}).get("strategy_name") == "tradetower_portfolio_v21" and (config or {}).get("v21_trend_management") == "tp1_half_risk":
+        return {
+            "version": V21_TREND_STOP_VERSION,
+            "config": {"enabled": True, "mode": "tp1_half_risk", "global_adaptive_stop_enabled": cfg.enabled},
+            "implemented_rules": {
+                "scope": "entry sleeve trend_long or trend_short only",
+                "tp1_half_risk": "after actual TP1 fill, tighten existing remaining-size stop to halfway between original stop and actual entry",
+                "tp2": "no additional change",
+            },
+            "safety_rules": ["never loosen the stop", "no new SL2 order", "next management cycle earliest stop evaluation", "existing stop-limit repricing/fallback retained"],
+        }
     return {
         "version": PHASE18_ADAPTIVE_STOP_MODEL_VERSION,
         "config": cfg.to_dict(),
@@ -65,6 +78,38 @@ def _half_risk_stop(*, side: str, entry: float, original_stop: float) -> float:
     raise ValueError(f"unsupported_position_side: {side}")
 
 
+def _v21_trend_tp1_update(*, position: dict[str, Any], trigger_role: str, timestamp) -> dict[str, Any] | None:
+    # Entry sleeve, not current regime. Apply only after the runner has recorded an actual TP1 fill.
+    if str(trigger_role).lower() != "tp1" or "tp1" not in (position.get("partial_tp_filled") or []):
+        return None
+    side = str(position.get("side") or "").lower()
+    sleeve = ((position.get("debug") or {}).get("v2") or {}).get("sleeve")
+    if side not in ("long", "short") or sleeve != f"trend_{side}":
+        return None
+    entry = float(position["entry"])
+    original_stop = float(position["original_stop"])
+    current_stop = float(position["stop"])
+    qty = float(position["qty"])
+    if not all(isfinite(x) and x > 0 for x in (entry, original_stop, current_stop, qty)):
+        raise ValueError("invalid V2.1 trend protective levels")
+    if (side == "long" and original_stop >= entry) or (side == "short" and original_stop <= entry):
+        raise ValueError("invalid V2.1 original stop direction")
+    candidate = _half_risk_stop(side=side, entry=entry, original_stop=original_stop)
+    improvement = _is_improvement(side=side, current_stop=current_stop, candidate_stop=candidate)
+    return {
+        "version": V21_TREND_STOP_VERSION,
+        "action": "adaptive_stop_updated" if improvement else "skipped_not_improvement",
+        "action_code": "v21_trend_tp1_half_risk",
+        "policy": "V21_TREND_TP1_MOVE_STOP_TO_HALF_RISK",
+        "trigger_role": "tp1", "side": side, "sleeve": sleeve,
+        "position_id": position.get("position_id"),
+        "entry": entry, "original_stop": original_stop, "old_stop": current_stop,
+        "candidate_stop": candidate, "new_stop": candidate if improvement else current_stop,
+        "remaining_size": qty,
+        "timestamp": timestamp.isoformat() if hasattr(timestamp, "isoformat") else str(timestamp),
+    }
+
+
 def build_adaptive_stop_update(
     *,
     position: dict[str, Any],
@@ -72,6 +117,10 @@ def build_adaptive_stop_update(
     timestamp,
     config: dict[str, Any],
 ) -> dict[str, Any] | None:
+    if config.get("strategy_name") == "tradetower_portfolio_v21":
+        if config.get("v21_trend_management", "fixed") != "tp1_half_risk":
+            return None
+        return _v21_trend_tp1_update(position=position, trigger_role=trigger_role, timestamp=timestamp)
     cfg = AdaptiveStopConfig.from_config(config)
     if not cfg.enabled:
         return None

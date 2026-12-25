@@ -1,0 +1,65 @@
+{
+  "files": {
+    "services/backtest-engine/app/runner.py": {
+      "target": "8349e043f32f1a207208c687619a553a81dfa062e4fabcfe44e321eca321f10e",
+      "allowed": [
+        "27caeebe8eeeffd31e9483a1ab22d8775cf646b996bf5406f63358918bc0eea6"
+      ],
+      "may_create": false
+    },
+    "services/backtest-engine/app/adaptive_stop_simulator.py": {
+      "target": "98e90f2fcd53f12ab2355b14e8a741777c57c34f60d1ef6a1b2819cfd5c75b42",
+      "allowed": [
+        "b0240f9261842065178d74b0ed9e05d4be8e3bb156c192024c16b5d8499960bc"
+      ],
+      "may_create": false
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/settings.py": {
+      "target": "4ff48ec5833009d32f869daced4c84c70e19f51aac71af735020a4b6a876273a",
+      "allowed": [
+        "38f009c223b4b45175820d7550d2bd038db3ec57e9994303b78e46bf57a373fd"
+      ],
+      "may_create": false
+    },
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/config.json": {
+      "target": "e5c7620db3a3f2b82ab7292b4dd102206e0aa7601c3ffa682795c2dbbb0e7709",
+      "allowed": [
+        "711fcb5f5b3c9eae5b09ab4bf69da5acb51fb3dddf496bd96da7f520688b07dc"
+      ],
+      "may_create": false
+    },
+    "apps/dashboard-web/src/pages/BacktestPage.tsx": {
+      "target": "198d62c7f956dfe07cdc19be33cde903578c935dbbfaa31b05e3bc13b6f7f30f",
+      "allowed": [
+        "e38a2a51e9eaba15d83dc68116666dbb8d673131a949dad1b945dd91159ada6f"
+      ],
+      "may_create": false
+    },
+    "apps/dashboard-web/src/types/backtests.ts": {
+      "target": "478b87b86c87f4b4137e2df49227fc8f9010075e37371fa2178dcb749dac2c0b",
+      "allowed": [
+        "0d6c69c3df5ceafb7f4e15e1a193df439979bff7e2c0c02dbdf5c6cbe31a7c62"
+      ],
+      "may_create": false
+    }
+  },
+  "dependencies": {
+    "services/backtest-engine/app/backtest_storage.py": "64a26740d1a7e6c8f3317d8a9fb3a978e17344f22be4c7c4bbdfc93c3589b5ae",
+    "services/backtest-engine/app/entry_order_simulator.py": "137f9ab501a816f775a22250132c9de8f0ef9b6765c27b5f3f03ddcdf850f0e8",
+    "services/backtest-engine/app/stop_loss_simulator.py": "2b608c516a4a85b5cb52f8346e7bc91635d7b9eafa3e633c7dba21ae76e46c08",
+    "services/backtest-engine/app/protective_order_simulator.py": "147e2e9a6b7092183ec729293c5dfe2d4bef9f1b7d9c145b92c664d23d99329c",
+    "services/backtest-engine/app/backtest_export.py": "1213be9def72846211a366ee615de4846ae4b576a0322dc523ab00b9f6837dc3",
+    "services/backtest-engine/app/historical_feed.py": "e273ffa5f3f5c6f163a4664d3c99dea900e83b4b21d82da93d57a9062db2a80d",
+    "services/backtest-engine/app/position_lifecycle_ledger.py": "ce7d417bad19b2518f0f4cedb1cca6572cce1b06b5c5b51052c6dc6e080873bc",
+    "services/backtest-engine/app/partial_tp_simulator.py": "47d9dcc16e13bd18d5ba23a4ba3524de0c60a05d1e6a3df88b2075f5b414cc9e",
+    "services/backtest-engine/app/main.py": "80a6a15942532f78e0555a820a819e38893b6111cd477f60e3372781afd791c9",
+    "services/backtest-engine/app/strategies/validation.py": "c3f41ed2effebf14548c66750f9d6f9f3f7a4f7515ba727fc6df1c3a3b3f7016",
+    "services/backtest-engine/app/strategies/registry.py": "37f41b6709bca29874ab2f208dcf3f62ebee174d8dd472c7a75f823793bb109a",
+    "services/backtest-engine/app/datasets/local_feed.py": "3668a979a64586228f0c6b09ec82e7b80628c08c5fe483dcacc599f9f6d150da",
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/core.py": "04091ae328ef63728b68ae9584062c47bb38ccf4773ef3f00424fd5d1b838f22",
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/range_reversion.py": "251fd47ead27946d50101dfdc68a4a454740a9bbf31f16ffd31d5a63ef468b21",
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/strategy.py": "f89db230985af75b9bca58808ddd116b74d5ebd306a3f9fc8aeaf01dd4387f9d",
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/entry_timing.py": "67331363345adf8d1b80db4c5b2bcb63d328fd3db098ea10f42b3309055adf89",
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/model.py": "5fc206f527c54bc4b6ade9b81b3e421609a1d21c21f78fc2c6b81ab22bf4b67a"
+  }
+}

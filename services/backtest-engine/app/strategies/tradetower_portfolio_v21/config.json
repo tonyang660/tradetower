@@ -38,6 +38,11 @@
       "type": "string",
       "default": "legacy",
       "description": "legacy reference or sweep_reclaim: failed hourly boundary breach in a balanced range, with planned midpoint exits. Requires 1h entry clock."
+    },
+    "v21_trend_management": {
+      "type": "string",
+      "default": "fixed",
+      "description": "fixed: original stop remains; tp1_half_risk: only V2.1 trend positions tighten their existing stop to -0.5R after actual TP1 fill; no TP2 change. Requires 1h entry."
     }
   }
 }

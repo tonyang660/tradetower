@@ -23,7 +23,7 @@ from protective_order_simulator import reprice_levels_to_actual_entry, build_pro
 from partial_tp_simulator import next_triggered_tp, partial_tp_size, realized_gross_for_exit, partial_tp_model_contract
 from stop_loss_simulator import evaluate_stop_loss_order, stop_loss_model_contract
 from secondary_stop_simulator import initialize_sl2_state, build_sl2_order_payload, mark_sl2_activated, sl2_touched, sl2_model_contract
-from adaptive_stop_simulator import build_adaptive_stop_update, adaptive_stop_model_contract
+from adaptive_stop_simulator import build_adaptive_stop_update, adaptive_stop_model_contract, V21_TREND_STOP_VERSION
 from regime_change_exit_simulator import evaluate_regime_change_exit, regime_change_model_contract
 from volatility_spike_exit_simulator import atr_from_rows, evaluate_volatility_spike_exit, volatility_spike_model_contract
 from position_lifecycle_ledger import ensure_position_lifecycle_table, lifecycle_ledger_contract, record_position_event
@@ -689,7 +689,10 @@ def _insert_partial_trade(run_id: int, position: dict[str, Any], role: str, exit
     entry_fee_allocation = _allocate_entry_fee(position, quantity)
     leg_fees = fee + entry_fee_allocation
     leg_net_pnl = gross_pnl - leg_fees
-    initial_risk = abs(position["entry"] - position["stop"]) * float(position.get("original_qty", position["qty"]))
+    # The scoped stop amendment cannot redefine original R when persisting TP legs.
+    # Keep the legacy denominator unchanged outside this V2.1 experiment.
+    risk_stop = position["original_stop"] if position.get("v21_trend_stop_update") else position["stop"]
+    initial_risk = abs(position["entry"] - risk_stop) * float(position.get("original_qty", position["qty"]))
     r_multiple = leg_net_pnl / initial_risk if initial_risk else None
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
@@ -1991,6 +1994,10 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                             )
 
                             if adaptive_stop_update and adaptive_stop_update.get("action") == "adaptive_stop_updated":
+                                if adaptive_stop_update.get("version") == V21_TREND_STOP_VERSION:
+                                    if not stop_id or active_sl2_id:
+                                        raise RuntimeError("V2.1 trend management requires the existing primary protective stop only")
+                                    position["v21_trend_stop_update"] = adaptive_stop_update
                                 position["stop"] = float(adaptive_stop_update["new_stop"])
                                 adaptive_stop_updates += 1
                                 if stop_id:
@@ -2090,6 +2097,19 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                                 reason=role.upper(),
                                 details={"partial_tp_event": partial_tp_event, "fee_details": tp_fee_details},
                             )
+                            if (adaptive_stop_update and
+                                    adaptive_stop_update.get("version") == V21_TREND_STOP_VERSION and
+                                    adaptive_stop_update.get("action") == "adaptive_stop_updated"):
+                                # The fill has been persisted; document the amendment in the same lifecycle,
+                                # after TP1_FILLED. The existing continue prevents same-cycle re-evaluation.
+                                record_position_event(
+                                    run_id=run_id, position=position, event_type="ADAPTIVE_STOP_UPDATED",
+                                    event_time=snapshot.timestamp, price=position["stop"],
+                                    quantity=stop_cover_size, remaining_size=remaining_after_tp,
+                                    order_id=int(stop_id), related_order_id=int(order_id) if order_id else None,
+                                    reason="V21_TREND_TP1_MOVE_STOP_TO_HALF_RISK",
+                                    details={"adaptive_stop_update": adaptive_stop_update},
+                                )
                             partial_tp_fills += 1
                             partial_tp_realized_gross += tp_gross
                             partial_tp_fees += tp_fee
