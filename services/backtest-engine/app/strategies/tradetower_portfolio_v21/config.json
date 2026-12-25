@@ -28,6 +28,11 @@
       "type": "bool",
       "default": true,
       "description": "Enable new compression entries. False suppresses only eligible compression proposals, preserving classifier, allocator, reversal and order management."
+    },
+    "v21_entry_timeframe": {
+      "type": "string",
+      "default": "1h",
+      "description": "1h reference entries or 5m fresh triggers against frozen hourly setup (Phase 19E.3.1). Classifier remains hourly."
     }
   }
 }

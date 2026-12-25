@@ -7,6 +7,7 @@ export type BacktestRunConfig = {
   v2_btc_alignment?: boolean;
   v2_model_sha256?: string;
   v2_compression_enabled?: boolean;
+  v21_entry_timeframe?: "1h" | "5m";
   symbols: string[];
   timeframes: string[];
   cycle_timeframe: string;

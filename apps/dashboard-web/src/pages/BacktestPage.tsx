@@ -333,11 +333,11 @@ export default function BacktestPage() {
   const payload = useMemo<BacktestRunConfig>(() => {
     const symbols = symbolsText.split(",").map((value) => value.trim().toUpperCase()).filter(Boolean);
     const strategyVersion = strategies.find((item) => item.name === config.strategy_name)?.version;
-    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, v2_compression_enabled, ...common } = config;
+    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, v2_compression_enabled, v21_entry_timeframe, ...common } = config;
     const modelConfig = isPortfolioV2(config.strategy_name)
       ? { v2_sleeve: v2_sleeve ?? "all", v2_btc_alignment: v2_btc_alignment ?? false, sl2_enabled: false, research_experiment_enabled: false }
       : {};
-    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim(), v2_compression_enabled: v2_compression_enabled ?? true } : {}), symbols, strategy_version: strategyVersion });
+    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim(), v2_compression_enabled: v2_compression_enabled ?? true, v21_entry_timeframe: v21_entry_timeframe ?? "1h" } : {}), symbols, strategy_version: strategyVersion });
   }, [config, symbolsText, strategies]);
 
   const validation = useMemo(() => {
@@ -489,6 +489,14 @@ export default function BacktestPage() {
                         <input className={inputClass()} value={config.v2_model_sha256 ?? ""} onChange={(event) => update("v2_model_sha256", event.target.value)} placeholder="64 lowercase hex characters" />
                       </Field>
                     ) : null}
+                    {config.strategy_name === V21_NAME ? (
+                      <Field label="Entry trigger timeframe" hint="5m uses the frozen hourly setup. The regime classifier remains hourly.">
+                        <select className={inputClass()} value={config.v21_entry_timeframe ?? "1h"} onChange={(event) => update("v21_entry_timeframe", event.target.value as "1h" | "5m")}>
+                          <option value="1h">1h — reference</option>
+                          <option value="5m">5m — experimental</option>
+                        </select>
+                      </Field>
+                    ) : null}
                     <Field label="V2 strategy sleeve">
                       <select className={inputClass()} value={config.v2_sleeve ?? "all"} onChange={(event) => update("v2_sleeve", event.target.value as V2Sleeve)}>
                         {V2_SLEEVES.map((item) => <option key={item.value} value={item.value} className="bg-slate-950">{item.label}</option>)}
@@ -515,7 +523,7 @@ export default function BacktestPage() {
               <div>
                 <div className="mb-2 text-xs font-medium uppercase tracking-[0.16em] text-white/40">Timeframes</div>
                 <div className="mb-2 rounded-2xl border border-cyan-300/15 bg-cyan-400/10 p-3 text-xs leading-5 text-cyan-100/80">
-                  {isV2 ? "Cycle: 5m · Entry decision: hourly close · Structure: 4h · Execution: logical 1m on 5m data" : "Cycle: 5m · Decision: 5m · Execution: logical 1m · Primary strategy TF: 15m"}
+                  {isV2 ? `Cycle: 5m · Entry decision: ${config.strategy_name === V21_NAME && config.v21_entry_timeframe === "5m" ? "5m close (hourly setup)" : "hourly close"} · Structure: 4h · Execution: logical 1m on 5m data` : "Cycle: 5m · Decision: 5m · Execution: logical 1m · Primary strategy TF: 15m"}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {TIMEFRAME_OPTIONS.map((timeframe) => {

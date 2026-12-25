@@ -2616,7 +2616,9 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
             performance_batch_seconds += cycle_seconds
 
             if (cycle_index < 3 or cycle_index % max(1, config["cycle_decision_log_interval"]) == 0
-                    or (config["strategy_name"] in ("tradetower_portfolio_v2","tradetower_portfolio_v21") and snapshot.timestamp.minute == 0)):
+                    or (config["strategy_name"] in ("tradetower_portfolio_v2","tradetower_portfolio_v21") and snapshot.timestamp.minute == 0)
+                    or (config["strategy_name"] == "tradetower_portfolio_v21" and config.get("v21_entry_timeframe") == "5m"
+                        and any(d["action"] == "enter" for d in cycle_decisions))):
                 cycle_log_started_at = time.perf_counter()
                 _log(run_id, "CYCLE_DECISIONS", "Cycle decisions recorded.", {
                     "cycle_index": cycle_index, "timestamp": snapshot.timestamp.isoformat(),
@@ -2872,6 +2874,8 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
             },
             "timeout_exits_enabled": False,
         }
+        if config["strategy_name"] == "tradetower_portfolio_v21" and config.get("v21_entry_timeframe") == "5m":
+            diagnostics["v21_entry_timing"] = strategy.entry_timing_diagnostics()
         _log(run_id, "BACKTEST_COMPLETED", "Backtest completed.", {**summary, **diagnostics})
         return {"ok": True, "run_id": run_id, "summary": summary, "diagnostics": diagnostics, "preflight": preflight.to_dict(), "config": config}
 

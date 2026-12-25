@@ -1,10 +1,12 @@
 """Backtest-only adapter for the pure V2 decision core."""
+from collections import Counter
 from datetime import timezone
 from math import isclose
 from market_snapshot import MarketSnapshot
 from strategies.base import StrategyMetadata,StrategyDecision,StrategyContext,risk_quantity
 from strategies.tradetower_portfolio_v2 import core as C
 from . import model as M
+from . import entry_timing as T
 from strategies.tradetower_portfolio_v2.settings import DEFAULTS
 
 class TradeTowerPortfolioV21Strategy:
@@ -13,9 +15,12 @@ class TradeTowerPortfolioV21Strategy:
         required_timeframes=["5m","15m","1h","4h"],required_indicators=["EMA20/50 (4h)","EMA20 (1h)","ATR14","price efficiency","range boundaries"],
         tags=["phase19e","experimental","no_live","one_regime_one_sleeve"])
     def __init__(self,config=None):
-        self.config={**DEFAULTS,"v2_compression_enabled":True,**(config or {})}
+        self.config={**DEFAULTS,"v2_compression_enabled":True,"v21_entry_timeframe":"1h",**(config or {})}
         if self.config["v2_sleeve"] not in C.MODES or type(self.config["v2_btc_alignment"]) is not bool:raise ValueError("invalid V2 config")
         if type(self.config["v2_compression_enabled"]) is not bool:raise ValueError("v2_compression_enabled_must_be_boolean")
+        if self.config["v21_entry_timeframe"] not in ("1h","5m"):raise ValueError("invalid_v21_entry_timeframe")
+        self._timing_setups={};self._timing_counts=Counter()
+        self._decision_timestamp=None;self._cycle_decisions={}
         self.model_sha=self.config.get("v2_model_sha256")
         self.allocator=M.Allocator(M.GaussianFilter(M.load_model(self.model_sha)))
         self._cache_timestamp=None;self._rows_cache={}
@@ -28,6 +33,26 @@ class TradeTowerPortfolioV21Strategy:
             self._rows_cache[key]=[C.Bar(b.timestamp.astimezone(timezone.utc),float(b.open),float(b.high),float(b.low),float(b.close)) for b in x if b.timestamp.tzinfo is not None]
         return self._rows_cache[key]
     def evaluate_symbol(self,snapshot:MarketSnapshot,symbol:str,context:StrategyContext|None=None):
+        if self.config["v21_entry_timeframe"]=="1h":
+            return self._evaluate_symbol(snapshot,symbol,context)
+        # Idempotent per-symbol per-cycle evaluation; repeated consumers see the same result.
+        t=snapshot.timestamp.astimezone(timezone.utc);symbol=str(symbol).upper()
+        if self._decision_timestamp!=t:
+            self._cycle_decisions={};self._decision_timestamp=t
+        if symbol not in self._cycle_decisions:
+            dec=self._evaluate_symbol(snapshot,symbol,context)
+            self._cycle_decisions[symbol]=dec
+            v=dec.debug["v2"];state=v.get("regime_model",{}).get("active_state")
+            self._timing_counts[("hourly" if t.minute==0 else "off_hour",state or "none",v.get("sleeve") or "none",dec.reason,dec.action)]+=1
+        return self._cycle_decisions[symbol]
+
+    def entry_timing_diagnostics(self):
+        return {"mode":"5m","one_proposal_per_symbol_hour":True,"classifier_clock":"1h",
+                "rows":[dict(clock=k[0],active_state=k[1],sleeve=k[2],reason=k[3],action=k[4],observations=n)
+                        for k,n in sorted(self._timing_counts.items())]}
+
+    def _evaluate_symbol(self,snapshot:MarketSnapshot,symbol:str,context:StrategyContext|None=None):
+        fast=self.config["v21_entry_timeframe"]=="5m"
         t=snapshot.timestamp.astimezone(timezone.utc);symbol=str(symbol).upper()
         def decision(reason,regime="unknown",macro="neutral",sleeve=None,debug=None,plan=None):
             enter=plan is not None;score=75.0 if enter else 0.0
@@ -37,10 +62,52 @@ class TradeTowerPortfolioV21Strategy:
                 btc_macro_policy={"position_size_mult":1.0})
             data={"strategy_signal":sig,"v2":{"version":M.VERSION,"decision_time":t.isoformat(),"sleeve":sleeve,
                 "regime":regime,"btc_context":macro,"btc_alignment_enabled":self.config["v2_btc_alignment"],"reason":reason,**(debug or {})}}
+            if fast:
+                data["v2"].setdefault("entry_timing",{"mode":"5m","hourly_anchor":t.replace(minute=0,second=0,microsecond=0).isoformat()})
             if enter:data["v2"]["plan"]=plan
             return StrategyDecision(symbol,"enter" if enter else "skip",plan["side"] if enter else None,score,None,regime,macro,sleeve or "none",reason,
                 [reason,"V2_SLEEVE:"+sleeve] if sleeve else [reason],data)
-        if t.minute or t.second or t.microsecond:return decision("V2_WAIT_FOR_HOURLY_CLOSE")
+        def finish(prior,trigger,ctx,macro,debug,state,record=None):
+            if fast:
+                # Freeze the context, but require exact adjacent completed 5m bars at this cycle.
+                debug={**debug,"entry_timing":{"mode":"5m","hourly_anchor":record["anchor"].isoformat(),
+                                               "setup_id":symbol+"|"+record["anchor"].isoformat()}}
+                if record["used"]:return decision("V21_5M_SETUP_ALREADY_PROPOSED",ctx["regime"],macro,debug=debug)
+                pair=T.completed_pair(snapshot,symbol,t)
+                if pair is None:
+                    # Fail closed for the remainder of this hour; never resurrect a stale setup.
+                    self._timing_setups.pop(symbol,None)
+                    return decision("V21_5M_TRIGGER_DATA_GAP",ctx["regime"],macro,debug=debug)
+                previous,trigger=pair
+                debug["entry_timing"].update(previous_open=previous.opened.isoformat(),
+                    trigger_open=trigger.opened.isoformat(),trigger_close=t.isoformat())
+                plan=T.route(prior,previous,trigger,ctx)
+            else:
+                plan=C.route(prior,trigger,ctx)
+            sleeve=plan.get("sleeve")
+            if plan["reason"]!="ENTRY_CANDIDATE":return decision(plan["reason"],ctx["regime"],macro,sleeve,debug)
+            debug["proposed_sleeve"]=sleeve
+            if self.config["v2_sleeve"] not in ("all",sleeve):return decision("V2_SLEEVE_DISABLED",ctx["regime"],macro,sleeve,debug)
+            if self.config["v2_btc_alignment"] and symbol!="BTCUSDT" and not sleeve.startswith("range_") and macro!=("bullish" if plan["side"]=="long" else "bearish"):
+                return decision("V2_BTC_ALIGNMENT_REJECTED",ctx["regime"],macro,sleeve,debug)
+            if state=="compression" and not self.config["v2_compression_enabled"]:
+                debug["compression_ablation"]=True
+                return decision("V21_COMPRESSION_DISABLED",ctx["regime"],macro,sleeve,debug)
+            if fast:record["used"]=True
+            return decision("V2_ENTRY_CANDIDATE",ctx["regime"],macro,sleeve,debug,plan)
+
+        if fast:
+            if t.minute%5 or t.second or t.microsecond:return decision("V21_5M_INVALID_CLOCK")
+            if t.minute:
+                record=self._timing_setups.get(symbol)
+                if (record is None or record["anchor"]!=t.replace(minute=0)
+                        or not snapshot.warmup_ready.get(symbol,False)):
+                    self._timing_setups.pop(symbol,None)
+                    return decision("V21_5M_NO_ACTIVE_HOURLY_SETUP")
+                return finish(record["prior"],None,record["ctx"],record["macro"],record["debug"],record["state"],record)
+            # At an exact hour, invalidate previous setup before any hourly data/model checks.
+            self._timing_setups.pop(symbol,None)
+        elif t.minute or t.second or t.microsecond:return decision("V2_WAIT_FOR_HOURLY_CLOSE")
         if not snapshot.warmup_ready.get(symbol,False):
             self.allocator.reset(symbol);return decision("WARMUP_NOT_READY")
         prior_t=t-C.H
@@ -81,18 +148,11 @@ class TradeTowerPortfolioV21Strategy:
         routed=M.route_context(state,ctx)
         if routed is None:return decision("V21_STRUCTURE_CONFLICT","unknown",macro,debug=debug)
         ctx=routed;debug["context"]=ctx
-        plan=C.route(full[:-1],full[-1],ctx);sleeve=plan.get("sleeve")
-        if plan["reason"]!="ENTRY_CANDIDATE":return decision(plan["reason"],ctx["regime"],macro,sleeve,debug)
-        debug["proposed_sleeve"]=sleeve
-        if self.config["v2_sleeve"] not in ("all",sleeve):return decision("V2_SLEEVE_DISABLED",ctx["regime"],macro,sleeve,debug)
-        if self.config["v2_btc_alignment"] and symbol!="BTCUSDT" and not sleeve.startswith("range_") and macro!=("bullish" if plan["side"]=="long" else "bearish"):
-            return decision("V2_BTC_ALIGNMENT_REJECTED",ctx["regime"],macro,sleeve,debug)
-        # Phase 19E.3.0: suppress only otherwise eligible compression entries.
-        # Preserve filter/allocator updates and independent reversal routing.
-        if state=="compression" and not self.config["v2_compression_enabled"]:
-            debug["compression_ablation"]=True
-            return decision("V21_COMPRESSION_DISABLED",ctx["regime"],macro,sleeve,debug)
-        return decision("V2_ENTRY_CANDIDATE",ctx["regime"],macro,sleeve,debug,plan)
+        record=None
+        if fast:
+            record=dict(anchor=t,prior=full[:-1],ctx=ctx,macro=macro,debug=debug,state=state,used=False)
+            self._timing_setups[symbol]=record
+        return finish(full[:-1],full[-1],ctx,macro,debug,state,record)
     def build_entry_plan(self,snapshot,decision,equity,risk_per_trade_pct):
         if decision.action!="enter":return None
         p=decision.debug["v2"]["plan"]
