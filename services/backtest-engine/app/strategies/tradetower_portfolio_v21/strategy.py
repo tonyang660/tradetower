@@ -28,7 +28,7 @@ class TradeTowerPortfolioV21Strategy:
         if self.config["v21_range_mode"] in (RR.MODE,RE.MODE) and (self.config["v2_sleeve"]!="range_short" or self.config.get("v21_trend_management","fixed")!="fixed"):
             raise ValueError("v21_range_reconstruction_requires_isolated_range_short_fixed_management")
         if self.config["v21_trend_long_mode"] not in TL.MODES:raise ValueError("invalid_v21_trend_long_mode")
-        if self.config["v21_trend_long_mode"]==TL.MODE and (self.config["v2_sleeve"]!="trend_long" or
+        if self.config["v21_trend_long_mode"] in TL.CHANNEL_MODES and (self.config["v2_sleeve"]!="trend_long" or
                 self.config["v21_entry_timeframe"]!="1h" or self.config.get("v21_trend_management","fixed")!="fixed" or
                 self.config["v2_btc_alignment"] is not True):
             raise ValueError("v21_channel_break_requires_isolated_trend_long_hourly_fixed_btc_alignment")
@@ -114,7 +114,7 @@ class TradeTowerPortfolioV21Strategy:
                 if self.config["v21_range_mode"]==RE.MODE:
                     plan,edge_debug=RE.extend(plan,range_debug)
                     if edge_debug is not None:debug["range_edge_research"]=edge_debug
-            elif state=="trend_up" and self.config["v21_trend_long_mode"]==TL.MODE:
+            elif state=="trend_up" and self.config["v21_trend_long_mode"] in TL.CHANNEL_MODES:
                 plan=TL.route(trigger,ctx)
             else:
                 plan=C.route(prior,trigger,ctx)
@@ -126,6 +126,10 @@ class TradeTowerPortfolioV21Strategy:
             if self.config["v2_sleeve"] not in ("all",sleeve):return decision("V2_SLEEVE_DISABLED",ctx["regime"],macro,sleeve,debug)
             if self.config["v2_btc_alignment"] and symbol!="BTCUSDT" and not sleeve.startswith("range_") and macro!=("bullish" if plan["side"]=="long" else "bearish"):
                 return decision("V2_BTC_ALIGNMENT_REJECTED",ctx["regime"],macro,sleeve,debug)
+            if state=="trend_up" and sleeve=="trend_long" and self.config["v21_trend_long_mode"]==TL.EXPANSION_MODE:
+                reason, gate=TL.volatility_gate(debug.get("volatility"),t)
+                debug["trend_long_research"]["volatility_gate"]=gate
+                if reason is not None:return decision(reason,ctx["regime"],macro,sleeve,debug)
             if state=="compression" and not self.config["v2_compression_enabled"]:
                 debug["compression_ablation"]=True
                 return decision("V21_COMPRESSION_DISABLED",ctx["regime"],macro,sleeve,debug)

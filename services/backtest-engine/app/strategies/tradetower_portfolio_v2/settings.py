@@ -24,8 +24,8 @@ def v2_errors(payload):
     if payload.get("strategy_name")=="tradetower_portfolio_v21" and payload.get("v21_entry_timeframe","1h") not in ("1h","5m"):errors.append("invalid_v21_entry_timeframe")
     if payload.get("strategy_name")=="tradetower_portfolio_v21":
         mode=payload.get("v21_trend_long_mode","ema_reclaim")
-        if mode not in ("ema_reclaim","channel_break_24h"):errors.append("invalid_v21_trend_long_mode")
-        if mode=="channel_break_24h" and (payload.get("v2_sleeve","all")!="trend_long" or
+        if mode not in ("ema_reclaim","channel_break_24h","channel_break_24h_expansion"):errors.append("invalid_v21_trend_long_mode")
+        if mode in ("channel_break_24h","channel_break_24h_expansion") and (payload.get("v2_sleeve","all")!="trend_long" or
                 payload.get("v21_entry_timeframe","1h")!="1h" or payload.get("v21_trend_management","fixed")!="fixed" or
                 payload.get("v2_btc_alignment",False) is not True):
             errors.append("v21_channel_break_requires_isolated_trend_long_hourly_fixed_btc_alignment")

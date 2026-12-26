@@ -47,7 +47,7 @@
     "v21_trend_long_mode": {
       "type": "string",
       "default": "ema_reclaim",
-      "description": "ema_reclaim: unchanged reference; channel_break_24h: close above previous 24 completed hourly highs in confirmed uptrend. Requires isolated Trend Long, 1h entries, fixed exit management and BTC alignment. Research only."
+      "description": "ema_reclaim: unchanged reference; channel_break_24h: close above previous 24 completed hourly highs in confirmed uptrend. channel_break_24h_expansion: same channel, requires completed local 24h hourly RMS >= prior disjoint 6d RMS; unavailable history skips. Both channel modes require isolated Trend Long, 1h entries, fixed exits and BTC alignment. Research only."
     }
   }
 }

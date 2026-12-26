@@ -4,7 +4,34 @@ from math import isfinite
 VERSION = "phase19e35b_trend_long_channel_v1"
 REFERENCE = "ema_reclaim"
 MODE = "channel_break_24h"
-MODES = (REFERENCE, MODE)
+EXPANSION_MODE = "channel_break_24h_expansion"
+CHANNEL_MODES = (MODE, EXPANSION_MODE)
+MODES = (REFERENCE, *CHANNEL_MODES)
+GATE_VERSION = "phase19e35c_local_rms_expansion_v1"
+
+
+def volatility_gate(vol, cutoff):
+    """Completed local 24h RMS vs preceding disjoint 6d RMS, no additional data.
+    Returns a reason and audit record; no changes to features or geometry.
+    """
+    def positive(key):
+        value = vol.get(key) if isinstance(vol, dict) else None
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value) and value > 0:
+            return value
+        return None
+    recent = positive("recent_hourly_rms_pct")
+    slow = positive("prior6d_hourly_rms_pct")
+    ratio = recent / slow if recent is not None and slow is not None else None
+    if ratio is None or not isfinite(ratio) or ratio <= 0:
+        ratio = None
+        outcome, reason = "unavailable", "V21_TREND_LONG_VOLATILITY_UNAVAILABLE"
+    elif ratio < 1.0:
+        outcome, reason = "contracting", "V21_TREND_LONG_VOLATILITY_CONTRACTING"
+    else:
+        outcome, reason = "passed", None
+    return reason, dict(version=GATE_VERSION, cutoff=cutoff.isoformat(),
+                        recent_hourly_rms_pct=recent, prior6d_hourly_rms_pct=slow,
+                        ratio=ratio, threshold=1.0, outcome=outcome)
 
 
 def route(trigger, ctx):

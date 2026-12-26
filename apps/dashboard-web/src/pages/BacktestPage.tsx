@@ -346,7 +346,7 @@ export default function BacktestPage() {
     if (!payload.strategy_name) issues.push("Strategy is required.");
     if (isPortfolioV2(payload.strategy_name) && !payload.symbols.includes("BTCUSDT")) issues.push("V2 requires BTCUSDT in the symbol universe.");
     if (payload.strategy_name === V21_NAME && !/^[0-9a-f]{64}$/.test(payload.v2_model_sha256 ?? "")) issues.push("V2.1 requires the trained model SHA-256.");
-    if (payload.strategy_name === V21_NAME && payload.v21_trend_long_mode === "channel_break_24h" && (payload.v2_sleeve !== "trend_long" || payload.v21_entry_timeframe !== "1h" || payload.v21_trend_management !== "fixed" || payload.v2_btc_alignment !== true)) issues.push("Trend Long channel continuation requires isolated Trend Long, 1h entries, fixed trend management and BTC alignment.");
+    if (payload.strategy_name === V21_NAME && (payload.v21_trend_long_mode === "channel_break_24h" || payload.v21_trend_long_mode === "channel_break_24h_expansion") && (payload.v2_sleeve !== "trend_long" || payload.v21_entry_timeframe !== "1h" || payload.v21_trend_management !== "fixed" || payload.v2_btc_alignment !== true)) issues.push("Trend Long channel continuation requires isolated Trend Long, 1h entries, fixed trend management and BTC alignment.");
     if (payload.strategy_name === V21_NAME && payload.v21_trend_management === "tp1_half_risk" && payload.v21_entry_timeframe !== "1h") issues.push("Trend TP1 half-risk management requires the hourly entry trigger.");
     if (payload.strategy_name === V21_NAME && (payload.v21_range_mode === "sweep_reclaim" || payload.v21_range_mode === "sweep_retest_short" || payload.v21_range_mode === "sweep_or_edge_short") && payload.v21_entry_timeframe !== "1h") issues.push("Sweep/reclaim and retest require the hourly entry trigger.");
     if (payload.strategy_name === V21_NAME && (payload.v21_range_mode === "sweep_retest_short" || payload.v21_range_mode === "sweep_or_edge_short") && (payload.v2_sleeve !== "range_short" || payload.v21_trend_management !== "fixed")) issues.push("Range Short reconstruction requires the isolated Range Short sleeve and fixed trend management.");
@@ -512,10 +512,11 @@ export default function BacktestPage() {
                       </Field>
                     ) : null}
                     {config.strategy_name === V21_NAME ? (
-                      <Field label="Trend Long entry" hint="Channel continuation replaces (not adds to) the EMA reclaim entry. Requires isolated Trend Long, 1h entries, fixed exits and BTC alignment.">
-                        <select className={inputClass()} value={config.v21_trend_long_mode ?? "ema_reclaim"} onChange={(event) => update("v21_trend_long_mode", event.target.value as "ema_reclaim" | "channel_break_24h")}>
+                      <Field label="Trend Long entry" hint="Channel modes replace EMA reclaim. Expansion also requires local 24h RMS ≥ prior 6d RMS (missing history skips). Both require Trend Long only, 1h entries, fixed exits and BTC alignment.">
+                        <select className={inputClass()} value={config.v21_trend_long_mode ?? "ema_reclaim"} onChange={(event) => update("v21_trend_long_mode", event.target.value as "ema_reclaim" | "channel_break_24h" | "channel_break_24h_expansion")}>
                           <option value="ema_reclaim">EMA reclaim — reference</option>
                           <option value="channel_break_24h">24h channel continuation — isolated research</option>
+                          <option value="channel_break_24h_expansion">24h channel + local volatility expansion — isolated research</option>
                         </select>
                       </Field>
                     ) : null}
