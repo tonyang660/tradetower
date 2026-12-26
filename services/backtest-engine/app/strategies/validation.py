@@ -6,7 +6,6 @@ from typing import Any
 from strategies.registry import canonical_strategy_name, get_strategy_detail, get_strategy_metadata
 from strategies.tradetower_portfolio_v2.settings import v2_errors
 from strategies.tradetower_portfolio_v21 import model as v21_model
-from strategies.tradetower_portfolio_v21.model import errors as v21_errors
 
 
 def _as_list(value: Any) -> list[str]:
@@ -57,34 +56,29 @@ def _validate_parameter_type(name: str, spec: dict[str, Any], value: Any) -> str
     return None
 
 
-# Phase 19E.3.5D-HF1: retrospective transfer check of the frozen Run119 model.
-# Keep the hashed classifier sources untouched. Its normal validator loads and
-# verifies the artifact and dataset BEFORE returning this specific date error.
-_V21_DATE_ERROR = "V2.1 runs must start on or after 2025-01-01 UTC"
-_V21_RESEARCH_MODEL = "4acc23d07dcba09072840defdbacf7bf3d8a915e0424482c6778cc43c5d9447d"
+def _validate_v21_model(payload: dict[str, Any], errors: list[str], warnings: list[str]) -> None:
+    """Verify the frozen artifact without restricting research dates.
 
-
-def _allow_v21_2024_trend_long(payload: dict[str, Any], model_errors: list[str]) -> bool:
-    if model_errors != [_V21_DATE_ERROR]:
-        return False
-    if (
-        payload.get("strategy_name") != v21_model.NAME
-        or payload.get("v2_model_sha256") != _V21_RESEARCH_MODEL
-        or payload.get("data_mode") != "local_historical_dataset"
-        or payload.get("v2_sleeve") != "trend_long"
-        or payload.get("v21_trend_long_mode") not in ("channel_break_24h", "channel_break_24h_expansion")
-        or payload.get("v21_entry_timeframe", "1h") != "1h"
-        or payload.get("v21_trend_management", "fixed") != "fixed"
-        or payload.get("v2_btc_alignment") is not True
-        or (payload.get("cycle_timeframe") or payload.get("decision_timeframe") or "5m") != "5m"
-    ):
-        return False
+    model.py is part of the artifact's source hash. Its date-gated errors()
+    remains untouched; all artifact checks are performed by load_model().
+    """
+    if payload.get("strategy_name") != v21_model.NAME:
+        return
     try:
+        v21_model.load_model(payload.get("v2_model_sha256"))
+        if int(payload.get("dataset_id") or 0) != 1:
+            raise ValueError("V2.1 model fitted for dataset_id=1")
         start = v21_model.utc(payload.get("start_time"))
-        end = v21_model.utc(payload.get("end_time"))
-        return v21_model.utc(v21_model.FIT_END) <= start <= end < v21_model.utc(v21_model.VALIDATION_END)
-    except (TypeError, ValueError, OverflowError):
-        return False
+        if payload.get("end_time") is not None:
+            end = v21_model.utc(payload["end_time"])
+            if end < start:
+                raise ValueError("End time must not precede start time")
+        if start < v21_model.utc(v21_model.FIT_END):
+            warnings.append("V2.1 retrospective research starts before the classifier fit end (2024-01-01 UTC); not independent out-of-sample.")
+        elif start < v21_model.utc(v21_model.VALIDATION_END):
+            warnings.append("V2.1 retrospective research starts in the classifier validation period (2024); not independent out-of-sample.")
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+        errors.append(str(exc))
 
 
 def validate_strategy_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -186,14 +180,7 @@ def validate_strategy_payload(payload: dict[str, Any]) -> dict[str, Any]:
             parameter_errors.append(issue)
 
     errors.extend(v2_errors(payload))
-    model_errors = v21_errors(payload)
-    if _allow_v21_2024_trend_long(payload, model_errors):
-        warnings.append(
-            "V2.1 2024 retrospective Trend Long comparison: classifier validation period; "
-            "not an independent out-of-sample test. Frozen model artifact verified."
-        )
-    else:
-        errors.extend(model_errors)
+    _validate_v21_model(payload, errors, warnings)
 
     # Unknown strategy-like keys are not rejected; this lets backtest run config
     # carry non-strategy settings such as fees, Guardian policy, data mode, etc.

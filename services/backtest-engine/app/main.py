@@ -31,7 +31,7 @@ from result_api import (
     fetch_trades,
 )
 from runner import list_runs, run_detail
-from backtest_async import start_backtest_job, get_backtest_job, cancel_backtest_job, run_backtest_sync, get_backtest_runtime
+from backtest_async import start_backtest_job, get_backtest_job, cancel_backtest_job, run_backtest_sync, get_backtest_runtime, list_backtest_jobs
 from backtest_analytics import fetch_backtest_analytics
 from backtest_chart_data import fetch_backtest_chart_data
 from research_analytics import fetch_backtest_research_analytics
@@ -256,13 +256,23 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
 
+        if parsed.path == "/backtests/jobs":
+            self._send_json(list_backtest_jobs())
+            return
+
         if parsed.path == "/backtests/runtime":
             self._send_json(get_backtest_runtime())
             return
 
         if parsed.path == "/backtests/progress":
             job_id = query.get("job_id", [""])[0]
-            self._send_json(get_backtest_job(job_id))
+            run_id = None
+            if not job_id and query.get("run_id"):
+                run_id = _query_int(query, "run_id", 0)
+                if run_id <= 0:
+                    self._send_json({"ok": False, "error": "invalid_run_id"}, status=400)
+                    return
+            self._send_json(get_backtest_job(job_id, run_id))
             return
 
         if parsed.path == "/backtests/run/charts":
@@ -471,7 +481,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             result = start_backtest_job(payload)
-            status = 409 if result.get("error") == "backtest_already_running" else 200 if result.get("ok") else 400
+            status = 409 if result.get("error") == "backtest_queue_full" else 200 if result.get("ok") else 400
             self._send_json(result, status=status)
             return
 

@@ -1,5 +1,5 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   AlertTriangle,
@@ -18,13 +18,14 @@ import {
 import {
   cancelBacktest,
   fetchBacktestProgress,
+  fetchBacktestJobs,
   fetchBacktestRuns,
   fetchBacktestStrategies,
   fetchBacktestStrategyDetail,
   startBacktestAsync,
   validateBacktestRunConfig,
 } from "../lib/backtestApi";
-import type { BacktestJobProgress, BacktestRunConfig, BacktestRunResponse, BacktestValidationResponse, StrategyOption, V2Sleeve } from "../types/backtests";
+import type { BacktestJobProgress, BacktestJobSummary, BacktestRunConfig, BacktestRunResponse, BacktestValidationResponse, StrategyOption, V2Sleeve } from "../types/backtests";
 import BacktestStrategyDetailPanel from "../components/backtest/BacktestStrategyDetailPanel";
 import BacktestValidationPanel from "../components/backtest/BacktestValidationPanel";
 import BacktestExpandedMetricsPanel from "../components/backtest/BacktestExpandedMetricsPanel";
@@ -225,13 +226,20 @@ export default function BacktestPage() {
   const isV2 = isPortfolioV2(config.strategy_name);
   const [strategyDetail, setStrategyDetail] = useState<any | null>(null);
   const [runs, setRuns] = useState<any[]>([]);
-  const [running, setRunning] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const [jobs, setJobs] = useState<BacktestJobSummary[]>([]);
+  const [jobsError, setJobsError] = useState<string | null>(null);
+  const [jobsRefresh, setJobsRefresh] = useState(0);
+  const [progressError, setProgressError] = useState<string | null>(null);
+  const [jobMissing, setJobMissing] = useState(false);
+  const initialJobSelection = useRef(true);
+  const selectionRef = useRef<string | null>(null);
   const [result, setResult] = useState<BacktestRunResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [lastStartedAt, setLastStartedAt] = useState<Date | null>(null);
   const [backendValidation, setBackendValidation] = useState<BacktestValidationResponse | null>(null);
   const [validatingConfig, setValidatingConfig] = useState(false);
-  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [jobProgress, setJobProgress] = useState<BacktestJobProgress | null>(null);
   const [cancellingJob, setCancellingJob] = useState(false);
 
@@ -252,52 +260,116 @@ export default function BacktestPage() {
     return () => { cancelled = true; };
   }, [config.strategy_name]);
 
+  // The engine owns job identity and queue order; they are not tied to this tab.
   useEffect(() => {
-    if (!activeJobId) return;
-
-    const jobId = activeJobId;
-    let cancelled = false;
-
-    async function poll() {
+    let stopped = false;
+    let timer: number | undefined;
+    async function pollJobs() {
       try {
-        const progress = await fetchBacktestProgress(jobId);
-        if (cancelled) return;
-
-        setJobProgress(progress);
-
-        const status = progress.job?.status;
-        const finalResult = progress.job?.result;
-
-        if (finalResult) {
-          setResult(finalResult);
-          const runId = finalResult.run_id ?? finalResult.summary?.run_id ?? progress.job?.run_id ?? null;
-          if (runId) setSelectedRunId(runId);
-        }
-
-        if (status === "completed" || status === "failed" || status === "cancelled") {
-          setRunning(false);
-          setActiveJobId(null);
-          setPageTab("results");
-          await loadBootstrap();
+        const response = await fetchBacktestJobs();
+        if (stopped) return;
+        if (!response.ok) throw new Error(response.error ?? "Job list unavailable");
+        setJobs(response.jobs ?? []);
+        setJobsError(null);
+        if (initialJobSelection.current) {
+          initialJobSelection.current = false;
+          const first = response.jobs.find((job) => job.job_id === response.active_job_id)
+            ?? response.jobs.find((job) => job.status === "queued");
+          if (first) selectJob(first.job_id);
         }
       } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to poll progress");
-          setRunning(false);
-          setActiveJobId(null);
-        }
+        if (!stopped) setJobsError(err instanceof Error ? err.message : "Job list unavailable");
+      } finally {
+        if (!stopped) timer = window.setTimeout(pollJobs, 3000);
       }
     }
+    void pollJobs();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [jobsRefresh]);
 
-    poll();
-    const timer = window.setInterval(poll, 1000);
+  // Refresh persisted history while it is visible. Never load full run bundles.
+  useEffect(() => {
+    if (pageTab !== "history") return;
+    let stopped = false;
+    let timer: number | undefined;
+    async function pollHistory() {
+      try {
+        const response = await fetchBacktestRuns(20);
+        if (!stopped) setRuns(normalizeRuns(response));
+      } catch { /* keep the last successful history */ }
+      if (!stopped) timer = window.setTimeout(pollHistory, 10000);
+    }
+    void pollHistory();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [pageTab]);
 
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeJobId]);
+  useEffect(() => {
+    if (!selectedJobId) return;
+    const jobId = selectedJobId;
+    let stopped = false;
+    let timer: number | undefined;
+    async function poll() {
+      let terminal = false;
+      try {
+        const progress = await fetchBacktestProgress(jobId);
+        if (stopped || selectionRef.current !== jobId) return;
+        if (!progress.ok || !progress.job) {
+          if (progress.error === "job_not_found") {
+            setProgressError("This job is no longer in the engine registry. Check History for its saved run; do not resubmit blindly.");
+            setJobMissing(true);
+            terminal = true;
+            return;
+          }
+          throw new Error(progress.error ?? "Progress unavailable");
+        }
+        setProgressError(null);
+        setJobProgress(progress);
+        const job = progress.job;
+        if (["completed", "failed", "cancelled"].includes(job.status)) {
+          terminal = true;
+          setResult(job.result ?? null);
+          if (job.status === "completed") {
+            setSelectedRunId(job.run_id ?? job.result?.run_id ?? job.result?.summary?.run_id ?? null);
+          }
+          void fetchBacktestRuns(20).then((r) => {
+            if (!stopped) setRuns(normalizeRuns(r));
+          }).catch(() => {});
+        }
+      } catch (err) {
+        if (!stopped && selectionRef.current === jobId)
+          setProgressError((err instanceof Error ? err.message : "Progress temporarily unavailable") + " — retrying.");
+      } finally {
+        if (!stopped && !terminal) timer = window.setTimeout(poll, 1500);
+      }
+    }
+    void poll();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [selectedJobId]);
+
+  function selectJob(jobId: string, initial?: BacktestJobProgress) {
+    initialJobSelection.current = false;
+    // Reopening the same job from History keeps its last received snapshot.
+    if (selectionRef.current === jobId && !initial) return;
+    selectionRef.current = jobId;
+    setSelectedJobId(jobId);
+    setJobProgress(initial ?? null);
+    setProgressError(null);
+    setJobMissing(false);
+    setResult(null);
+    setSelectedRunId(null);
+  }
+
+  function selectSavedRun(runId: number) {
+    initialJobSelection.current = false;
+    selectionRef.current = null;
+    setSelectedJobId(null);
+    setJobProgress(null);
+    setProgressError(null);
+    setJobMissing(false);
+    setResult(null);
+    setSelectedRunId(runId);
+    setPageTab("results");
+  }
 
   async function loadBootstrap() {
     // Registry must not wait for history. Never present a fake baseline-only catalog.
@@ -312,7 +384,7 @@ export default function BacktestPage() {
       setStrategies([]);
       setRegistryError(err instanceof Error ? err.message : "Failed to load strategy registry.");
     }).finally(() => setRegistryLoading(false));
-    const historyTask = fetchBacktestRuns(8).then((runPayload) => {
+    const historyTask = fetchBacktestRuns(20).then((runPayload) => {
       setRuns(normalizeRuns(runPayload));
     }).catch(() => { /* keep existing history if unavailable */ });
     await Promise.all([catalogTask, historyTask]);
@@ -379,50 +451,42 @@ export default function BacktestPage() {
   }
 
   async function handleRun() {
-    if (validation.length > 0) return;
-
+    if (validation.length > 0 || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setError(null);
     try {
-      setRunning(true);
-      setError(null);
-      setResult(null);
-      setJobProgress(null);
-      setActiveJobId(null);
-      setSelectedRunId(null);
-      setLastStartedAt(new Date());
-
       const validationResponse = await validateBacktestRunConfig(payload);
       setBackendValidation(validationResponse);
-
       if (validationResponse?.validation?.valid === false || validationResponse?.valid === false) {
         setError("Configuration validation failed.");
-        setRunning(false);
         return;
       }
-
       const started = await startBacktestAsync(payload);
       const jobId = started.job_id ?? started.job?.job_id;
-
       if (!started.ok || !jobId) {
-        setError(started.error ?? "Failed to start backtest");
-        setRunning(false);
+        setError(started.error ?? "Failed to submit backtest");
         return;
       }
-
-      setJobProgress(started);
-      setActiveJobId(jobId);
+      selectJob(jobId, started);
+      // Follow the submitted job immediately; the list poll will discover
+      // concurrent terminal/UI submissions and update the queue position.
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Backtest failed");
-      setRunning(false);
+      setError((err instanceof Error ? err.message : "Backtest submission failed") + " — check History before retrying.");
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
   }
 
   async function handleCancelBacktest() {
-    if (!activeJobId) return;
-
+    if (!selectedJobId || cancellingJob) return;
+    const jobId = selectedJobId;
     try {
       setCancellingJob(true);
-      const response = await cancelBacktest(activeJobId);
-      setJobProgress(response);
+      const response = await cancelBacktest(jobId);
+      if (!response.ok) throw new Error(response.error ?? "Cancellation failed");
+      if (selectionRef.current === jobId) setJobProgress(response);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to cancel backtest");
     } finally {
@@ -430,14 +494,37 @@ export default function BacktestPage() {
     }
   }
 
-  const summary = result?.summary;
+  const currentRunId = selectedRunId;
+  const saved = runs.find((run) => Number(run.run_id) === currentRunId);
+  const metric = (value: unknown) => value == null || !Number.isFinite(Number(value)) ? undefined : Number(value);
+  const summary = result?.summary ?? (saved?.status === "completed" ? {
+    run_id: Number(saved.run_id),
+    final_equity: metric(saved.final_equity),
+    return_pct: saved.return_pct == null && saved.final_equity != null && Number(saved.starting_capital) > 0
+      ? (Number(saved.final_equity) / Number(saved.starting_capital) - 1) * 100 : metric(saved.return_pct),
+    gross_pnl: metric(saved.gross_pnl), net_pnl: metric(saved.net_pnl),
+    max_drawdown_pct: metric(saved.max_drawdown_pct), total_trades: metric(saved.total_trades),
+    win_rate: metric(saved.win_rate), profit_factor: metric(saved.profit_factor),
+  } : undefined);
   const returnTone = (summary?.return_pct ?? 0) > 0 ? "good" : (summary?.return_pct ?? 0) < 0 ? "bad" : "neutral";
   const activeJob = jobProgress?.job;
-  const progressPct = Math.max(0, Math.min(100, activeJob?.progress_pct ?? (running ? 2 : result ? 100 : 0)));
+  const selectedJobSummary = jobs.find((job) => job.job_id === selectedJobId);
+  const jobStatus = activeJob?.status ?? selectedJobSummary?.status;
+  const running = !jobMissing && (jobStatus === "running" || jobStatus === "queued");
+  const queuePosition = activeJob?.queue_position ?? selectedJobSummary?.queue_position;
+  const progressPct = Math.max(0, Math.min(100, activeJob?.progress_pct ?? selectedJobSummary?.progress_pct ?? (result?.ok ? 100 : 0)));
   const elapsedSeconds = activeJob?.elapsed_seconds ?? 0;
   const etaSeconds = activeJob?.estimated_remaining_seconds ?? null;
   const progressLogs = activeJob?.logs ?? [];
-  const currentRunId = selectedRunId ?? result?.run_id ?? result?.summary?.run_id ?? activeJob?.run_id ?? null;
+  const queuedCount = jobs.filter((job) => job.status === "queued").length;
+  const engineBusy = running || jobs.some((job) => job.status === "running" || job.status === "queued");
+  const liveJobs = jobs.filter((job) => job.status === "running" || job.status === "queued");
+  // Include terminal jobs without a DB run (cancelled while queued or failed
+  // before allocation), and bridge the short interval before history refresh.
+  const recentJobs = jobs.filter((job) => !liveJobs.includes(job) &&
+    (job.run_id == null || !runs.some((r) => Number(r.run_id) === job.run_id))).slice(0, 8);
+  const historyJobs = [...liveJobs, ...recentJobs];
+  const visibleRuns = runs.filter((run) => !historyJobs.some((job) => job.run_id === Number(run.run_id)));
 
   return (
     <div className="space-y-6">
@@ -458,7 +545,7 @@ export default function BacktestPage() {
       <div className="grid gap-3 lg:grid-cols-3">
         <TopTab active={pageTab === "run"} onClick={() => setPageTab("run")} icon={<Settings2 size={16} />} title="Run" subtitle="Configuration and progress" />
         <TopTab active={pageTab === "results"} onClick={() => setPageTab("results")} icon={<BarChart3 size={16} />} title="Results" subtitle="Metrics, charts, and details" />
-        <TopTab active={pageTab === "history"} onClick={() => setPageTab("history")} icon={<History size={16} />} title="History" subtitle="Previous backtests" />
+        <TopTab active={pageTab === "history"} onClick={() => setPageTab("history")} icon={<History size={16} />} title="History" subtitle="Queue and previous backtests" />
       </div>
 
       {error ? <div className="rounded-3xl border border-rose-400/20 bg-rose-500/10 p-4 text-sm text-rose-100">{error}</div> : null}
@@ -470,7 +557,7 @@ export default function BacktestPage() {
               <div className="grid gap-3">
                 <Field label="Strategy">
                   <div className="flex gap-2">
-                    <select className={inputClass()} disabled={registryLoading || !strategies.length || running} value={strategies.some((item) => item.name === config.strategy_name) ? config.strategy_name : ""} onChange={(event) => update("strategy_name", event.target.value)}>
+                    <select className={inputClass()} disabled={registryLoading || !strategies.length || submitting} value={strategies.some((item) => item.name === config.strategy_name) ? config.strategy_name : ""} onChange={(event) => update("strategy_name", event.target.value)}>
                       {!strategies.length ? <option value="">{registryLoading ? "Loading registry..." : "Registry unavailable"}</option> : null}
                       {strategies.map((item) => (
                         <option key={item.name} value={item.name} className="bg-slate-950">{item.name === V2_NAME ? "TradeTower Portfolio V2.0 (control)" : item.name === V21_NAME ? "TradeTower Portfolio V2.1 (probabilistic)" : item.name}</option>
@@ -676,12 +763,12 @@ export default function BacktestPage() {
 
               <button
                 type="button"
-                disabled={running || validation.length > 0}
+                disabled={submitting || validation.length > 0}
                 onClick={handleRun}
                 className="flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-300/20 bg-emerald-500/15 px-4 py-3 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {running ? <Loader2 size={17} className="animate-spin" /> : <Play size={17} />}
-                {running ? "Running..." : "Run backtest"}
+                {submitting ? <Loader2 size={17} className="animate-spin" /> : <Play size={17} />}
+                {submitting ? "Submitting..." : engineBusy ? "Queue backtest" : "Run backtest"}
               </button>
             </div>
           </Panel>
@@ -692,35 +779,47 @@ export default function BacktestPage() {
               <BacktestValidationPanel localIssues={validation} backendValidation={backendValidation} validating={validatingConfig} onValidate={handleValidateConfig} />
             </div>
 
-            <Panel title="Progress" subtitle="Live status for the current run." icon={<Zap size={18} className="text-yellow-200" />}>
+            <Panel title="Progress" subtitle="Live status for the selected job." icon={<Zap size={18} className="text-yellow-200" />}>
               <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-white/60">
+                  <span>{engineBusy ? "Worker busy" : "Worker idle"} · {queuedCount} queued</span>
+                  <button type="button" onClick={() => setPageTab("history")} className="rounded-xl border border-cyan-300/20 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-100">View queue / history</button>
+                </div>
+                {jobsError ? <p className="text-xs text-amber-200">{jobsError}</p> : null}
+                {progressError ? <p className="text-xs text-amber-200">{progressError}</p> : null}
                 <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
                   <div className="flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm text-white/45">Status</div>
                       <div className="mt-1 text-xl font-semibold text-white">
-                        {activeJob?.current_status ?? activeJob?.status ?? (running ? "Running" : result?.ok ? "Completed" : "Idle")}
+                        {jobMissing ? "Job unavailable" : jobStatus === "queued" ? `Queued · position ${queuePosition ?? "—"}` : activeJob?.current_status ?? selectedJobSummary?.current_status ?? jobStatus ?? "Idle"}
                       </div>
                       <div className="mt-1 text-xs text-white/35">
-                        {activeJobId ? `Job ${activeJobId.slice(0, 8)}...` : currentRunId ? `Run #${currentRunId}` : "No active run"}
+                        {selectedJobId ? `Job ${selectedJobId.slice(0, 8)} · ${(activeJob?.run_id ?? selectedJobSummary?.run_id) ? `Run #${activeJob?.run_id ?? selectedJobSummary?.run_id}` : "Run ID assigned when started"}` : "No job selected"}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2">
-                      {activeJobId ? (
+                      {selectedJobId && running ? (
                         <button
                           type="button"
                           onClick={handleCancelBacktest}
-                          disabled={cancellingJob}
+                          disabled={cancellingJob || activeJob?.cancel_requested || selectedJobSummary?.cancel_requested}
                           className="rounded-2xl border border-rose-300/20 bg-rose-500/10 px-3 py-2 text-sm font-medium text-rose-100 transition hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {cancellingJob ? "Cancelling..." : "Cancel"}
+                          {cancellingJob || activeJob?.cancel_requested || selectedJobSummary?.cancel_requested ? "Cancelling..." : "Cancel"}
                         </button>
                       ) : null}
-                      {running ? <Loader2 className="animate-spin text-cyan-200" /> : <ShieldCheck className="text-emerald-200" />}
+                      {running && jobStatus === "running" ? <Loader2 className="animate-spin text-cyan-200" /> : jobStatus === "completed" ? <ShieldCheck className="text-emerald-200" /> : null}
                     </div>
                   </div>
 
+                  {selectedJobId ? <div className="mt-2 space-y-1 text-xs text-white/45">
+                    <div>{textValue(activeJob?.payload?.strategy_name ?? selectedJobSummary?.strategy_name)} · {textValue(activeJob?.payload?.v2_sleeve ?? selectedJobSummary?.v2_sleeve)} · {textValue(activeJob?.payload?.v21_trend_long_mode ?? selectedJobSummary?.v21_trend_long_mode)}</div>
+                    <div>{textValue(activeJob?.payload?.start_time ?? selectedJobSummary?.start_time)} → {textValue(activeJob?.payload?.end_time ?? selectedJobSummary?.end_time)}</div>
+                    {activeJob?.error ? <div className="text-rose-200">{activeJob.error}</div> : null}
+                  </div> : null}
+                  {jobStatus === "completed" && currentRunId ? <button type="button" onClick={() => setPageTab("results")} className="mt-3 rounded-xl border border-cyan-300/20 bg-cyan-500/10 px-3 py-1.5 text-sm text-cyan-100">View results</button> : null}
                   <div className="mt-4 h-2 overflow-hidden rounded-full bg-white/10">
                     <div className={`h-full rounded-full transition-all duration-500 ${running ? "bg-cyan-300" : result ? "bg-emerald-300" : "bg-white/30"}`} style={{ width: `${progressPct}%` }} />
                   </div>
@@ -744,7 +843,7 @@ export default function BacktestPage() {
                 <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
                   <div className="mb-2 text-xs uppercase tracking-[0.18em] text-white/35">Logs</div>
                   <div className="max-h-44 space-y-2 overflow-auto pr-1 text-xs">
-                    {progressLogs.length ? progressLogs.slice(-8).reverse().map((log, index) => (
+                    {progressLogs.length ? progressLogs.slice().reverse().map((log, index) => (
                       <div key={`${log.timestamp ?? "log"}-${index}`} className="rounded-xl border border-white/8 bg-white/5 p-2 text-white/55">
                         <span className="text-white/35">{log.timestamp ?? "—"}</span>
                         <span className="mx-2 text-white/25">·</span>
@@ -757,7 +856,7 @@ export default function BacktestPage() {
                 </div>
 
                 <div className="rounded-2xl border border-white/10 bg-black/20 p-4 text-sm text-white/50">
-                  Started: {lastStartedAt ? ` ${lastStartedAt.toLocaleString()}` : " —"}
+                  Submitted: {textValue(activeJob?.created_at ?? selectedJobSummary?.created_at)} · Started: {textValue(activeJob?.started_at ?? selectedJobSummary?.started_at)}
                 </div>
               </div>
             </Panel>
@@ -796,15 +895,17 @@ export default function BacktestPage() {
 
       {pageTab === "history" ? (
         <div className="space-y-5">
-          <Panel title="Run History" subtitle="Recent completed runs." icon={<CalendarDays size={18} className="text-cyan-200" />}>
-            <div className="mb-4 flex justify-end">
-              <button type="button" onClick={loadBootstrap} className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-white/8 px-3 py-2 text-sm text-white/70 transition hover:bg-white/12">
+          <Panel title="Run History" subtitle="Running and queued jobs, followed by saved runs." icon={<CalendarDays size={18} className="text-cyan-200" />}>
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <span className="text-sm text-white/50">{engineBusy ? "Worker busy" : "Worker idle"} · {queuedCount} queued</span>
+              <button type="button" onClick={() => { void loadBootstrap(); setJobsRefresh((n) => n + 1); }} className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-white/8 px-3 py-2 text-sm text-white/70 transition hover:bg-white/12">
                 <RefreshCcw size={15} />
                 Refresh
               </button>
             </div>
 
-            <div className="overflow-hidden rounded-2xl border border-white/10">
+            {jobsError ? <p className="mb-3 text-xs text-amber-200">{jobsError}</p> : null}
+            <div className="overflow-x-auto rounded-2xl border border-white/10">
               <table className="min-w-full divide-y divide-white/10 text-sm">
                 <thead className="bg-white/5 text-left text-xs uppercase tracking-[0.16em] text-white/35">
                   <tr>
@@ -817,30 +918,51 @@ export default function BacktestPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/8 text-white/65">
-                  {runs.length ? runs.map((run, index) => (
-                    <tr key={run.run_id ?? index}>
-                      <td className="px-4 py-3 text-white">#{run.run_id ?? "—"}</td>
-                      <td className="px-4 py-3">{textValue(run.status)}</td>
-                      <td className="px-4 py-3">{textValue(run.strategy_name)}</td>
-                      <td className="px-4 py-3">{pct(typeof run.return_pct === "number" ? run.return_pct : undefined)}</td>
-                      <td className="px-4 py-3">{textValue(run.total_trades)}</td>
+                  {historyJobs.map((job) => (
+                    <tr key={job.job_id}>
+                      <td className="px-4 py-3 text-white">{job.run_id ? `#${job.run_id}` : `Job ${job.job_id.slice(0, 8)}`}</td>
                       <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          disabled={!run.run_id}
-                          onClick={() => {
-                            setSelectedRunId(Number(run.run_id));
-                            setPageTab("results");
-                          }}
-                          className="rounded-xl border border-cyan-300/20 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-100 transition hover:bg-cyan-500/15 disabled:opacity-40"
-                        >
-                          View
+                        <span className={job.status === "queued" ? "text-amber-200" : job.status === "running" ? "text-cyan-200" : ""}>
+                          {job.status === "queued" ? `Queued #${job.queue_position ?? "—"}` : job.status === "running" ? `Running · ${(job.progress_pct ?? 0).toFixed(1)}%` : job.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3"><div>{textValue(job.strategy_name)}</div><div className="text-xs text-white/40">{job.v2_sleeve ?? ""} {job.v21_trend_long_mode ?? ""}</div><div className="text-xs text-white/40">{job.start_time?.slice(0, 10)} → {job.end_time?.slice(0, 10)}</div></td>
+                      <td className="px-4 py-3">—</td>
+                      <td className="px-4 py-3">—</td>
+                      <td className="px-4 py-3">
+                        <button type="button" onClick={() => { selectJob(job.job_id); setPageTab("run"); }} className="rounded-xl border border-cyan-300/20 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-100 transition hover:bg-cyan-500/15">
+                          {job.status === "running" || job.status === "queued" ? "Progress" : "Details"}
                         </button>
                       </td>
                     </tr>
-                  )) : (
+                  ))}
+                  {visibleRuns.map((run, index) => {
+                    const job = jobs.find((item) => item.run_id === Number(run.run_id));
+                    const status = job?.status ?? run.status;
+                    const incomplete = ["created", "running", "queued"].includes(status);
+                    return (
+                      <tr key={run.run_id ?? index}>
+                        <td className="px-4 py-3 text-white">#{run.run_id ?? "—"}</td>
+                        <td className="px-4 py-3">{textValue(status)}{incomplete && !job && !jobsError ? " (no live job)" : ""}</td>
+                        <td className="px-4 py-3">{textValue(run.strategy_name)}</td>
+                        <td className="px-4 py-3">{pct(typeof run.return_pct === "number" ? run.return_pct : undefined)}</td>
+                        <td className="px-4 py-3">{textValue(run.total_trades)}</td>
+                        <td className="px-4 py-3">
+                          <button type="button" disabled={!run.run_id}
+                            onClick={() => {
+                              if (job && status !== "completed") { selectJob(job.job_id); setPageTab("run"); }
+                              else selectSavedRun(Number(run.run_id));
+                            }}
+                            className="rounded-xl border border-cyan-300/20 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-100 transition hover:bg-cyan-500/15 disabled:opacity-40">
+                            {job && status !== "completed" ? "Progress" : incomplete ? "View saved" : "View"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {!historyJobs.length && !visibleRuns.length ? (
                     <tr><td className="px-4 py-6 text-center text-white/40" colSpan={6}>No recent runs loaded.</td></tr>
-                  )}
+                  ) : null}
                 </tbody>
               </table>
             </div>

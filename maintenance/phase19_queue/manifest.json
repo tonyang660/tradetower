@@ -1,0 +1,64 @@
+{
+  "files": {
+    "apps/dashboard-web/src/lib/backtestApi.ts": {
+      "target": "89c8c18027df69c9bf2b808f6c0ca50c368018b62295585200f5e878a4522054",
+      "allowed": [
+        "643316a551fcb7a2361a6f2e297adf2891afdb016007708fd4898776c069d00a"
+      ],
+      "may_create": false
+    },
+    "apps/dashboard-web/src/pages/BacktestPage.tsx": {
+      "target": "6f48459b7051100cb3c2af29ec4dc5a93b7a634c2ee769d08847a3573f6e4e62",
+      "allowed": [
+        "ef03fa8a5a33d90315c323c016b5b1ddfe8cf26c0f04dd46d028b39c5dd77b55"
+      ],
+      "may_create": false
+    },
+    "apps/dashboard-web/src/types/backtests.ts": {
+      "target": "353483804dbac053216058594a0287f95db3b58069c9aee3df7cacd02059dd46",
+      "allowed": [
+        "58fcea9455e1c1027d60c69181ed9d3e6c1f72bda8b5151e42e74bd5580c0d5d"
+      ],
+      "may_create": false
+    },
+    "services/backtest-engine/app/backtest_async.py": {
+      "target": "4b71c4df7447241c7dfc54a6f769007553418886e07602295e0d60a18908201d",
+      "allowed": [
+        "9cfe2bf8257f8ea242f3631c505cdd890a0b4aa021c8db968e4d8502a3e06222"
+      ],
+      "may_create": false
+    },
+    "services/backtest-engine/app/main.py": {
+      "target": "8ba0511396758a55302e874974d55f908aac51bfba660044bbb0f21a9f8b7bfb",
+      "allowed": [
+        "80a6a15942532f78e0555a820a819e38893b6111cd477f60e3372781afd791c9"
+      ],
+      "may_create": false
+    },
+    "services/backtest-engine/app/strategies/validation.py": {
+      "target": "e6c572a11ffe16941a55b576beea5a8cdc1834c20f5d24cbfec4f34e36960c90",
+      "allowed": [
+        "6899b1155bc3a0720d5b0e753214b4f5509ab80b91b5faaaa6dce71324d4146a",
+        "c3f41ed2effebf14548c66750f9d6f9f3f7a4f7515ba727fc6df1c3a3b3f7016"
+      ],
+      "may_create": false
+    },
+    "services/dashboard-api/app/backtest_proxy.py": {
+      "target": "ade739ed97cb4c4b43f08232913851d45037bcc6258950705152978f6e7fd993",
+      "allowed": [
+        "9c0bd415fceb333c1cc30659b8599269bfb39e6f56e865a582cd7ebc80c24124"
+      ],
+      "may_create": false
+    }
+  },
+  "dependencies": {
+    "services/backtest-engine/app/runner.py": "8349e043f32f1a207208c687619a553a81dfa062e4fabcfe44e321eca321f10e",
+    "services/backtest-engine/app/backtest_storage.py": "64a26740d1a7e6c8f3317d8a9fb3a978e17344f22be4c7c4bbdfc93c3589b5ae",
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v21/model.py": "5fc206f527c54bc4b6ade9b81b3e421609a1d21c21f78fc2c6b81ab22bf4b67a",
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/core.py": "04091ae328ef63728b68ae9584062c47bb38ccf4773ef3f00424fd5d1b838f22",
+    "services/backtest-engine/app/strategies/tradetower_portfolio_v2/settings.py": "e063ea614baf91229eff39b17504908ae80e30d264430c344db5519340fa86d8",
+    "services/dashboard-api/app/main.py": "8e5d12f3c4151ebabebf35525c6ba1d94efa6980cbbd6c143dee86cfb0cd0330",
+    "apps/dashboard-web/package.json": "9485a824396ffe06314f72ac20c1e5c957593a7311459c55fe9b88e0ce3bd23b",
+    "apps/dashboard-web/tsconfig.app.json": "dfaeb7e13cd844712d3830b69392bb8794a55117105e258388448a7d3ec76245"
+  }
+}

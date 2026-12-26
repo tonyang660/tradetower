@@ -4,6 +4,7 @@ import type {
   BacktestRunListResponse,
   BacktestRunResponse,
   BacktestJobProgress,
+  BacktestJobsResponse,
   BacktestAnalyticsResponse,
   BacktestResearchAnalyticsResponse,
   BacktestRobustnessResponse,
@@ -21,8 +22,8 @@ if (!BASE_URL) {
   throw new Error("VITE_DASHBOARD_API_BASE_URL is not defined");
 }
 
-async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`);
+async function getJson<T>(path: string, fresh = false): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`, fresh ? { cache: "no-store" } : undefined);
   const text = await res.text();
 
   if (!res.ok) {
@@ -97,7 +98,7 @@ export function runBacktest(payload: BacktestRunConfig) {
 }
 
 export function fetchBacktestRuns(limit = 10) {
-  return getJson<BacktestRunListResponse>(`/backtest/runs?limit=${limit}`);
+  return getJson<BacktestRunListResponse>(`/backtest/runs?limit=${limit}`, true);
 }
 
 export function fetchBacktestRunDetail(runId: number) {
@@ -114,8 +115,12 @@ export function startBacktestAsync(payload: BacktestRunConfig) {
   return postJson<BacktestJobProgress>("/backtest/start", payload);
 }
 
+export function fetchBacktestJobs() {
+  return getJson<BacktestJobsResponse>("/backtest/jobs", true);
+}
+
 export function fetchBacktestProgress(jobId: string) {
-  return getJson<BacktestJobProgress>(`/backtest/progress?job_id=${encodeURIComponent(jobId)}`);
+  return getJson<BacktestJobProgress>(`/backtest/progress?job_id=${encodeURIComponent(jobId)}`, true);
 }
 
 export function cancelBacktest(jobId: string) {

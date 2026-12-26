@@ -128,6 +128,11 @@ export type BacktestJobProgress = {
     job_id: string;
     status: string;
     run_id?: number | null;
+    queue_position?: number | null;
+    created_at?: string | null;
+    started_at?: string | null;
+    completed_at?: string | null;
+    payload?: Partial<BacktestRunConfig>;
     elapsed_seconds?: number;
     estimated_remaining_seconds?: number | null;
     progress_pct?: number;
@@ -144,6 +149,33 @@ export type BacktestJobProgress = {
   error?: string;
 };
 
+
+export type BacktestJobSummary = {
+  job_id: string;
+  status: string;
+  run_id?: number | null;
+  queue_position?: number | null;
+  created_at?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  strategy_name?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  v2_sleeve?: string | null;
+  v21_trend_long_mode?: string | null;
+  progress_pct?: number;
+  current_status?: string;
+  cancel_requested?: boolean;
+  error?: string | null;
+};
+
+export type BacktestJobsResponse = {
+  ok: boolean;
+  active_job_id?: string | null;
+  queued_count: number;
+  jobs: BacktestJobSummary[];
+  error?: string;
+};
 
 export type BacktestAnalyticsMetric = {
   name: string;

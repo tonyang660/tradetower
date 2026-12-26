@@ -120,6 +120,7 @@ def handle_backtest_get(handler, parsed) -> bool:
         "/backtest/logs": "/backtests/run/logs",
         "/backtest/result-bundle": "/backtests/run/result-bundle",
         "/backtest/progress": "/backtests/progress",
+        "/backtest/jobs": "/backtests/jobs",
     }
 
     target = route_map.get(parsed.path)
