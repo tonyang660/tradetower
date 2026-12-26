@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, asdict
 from typing import Any
+from strategies.tradetower_portfolio_v21 import management as MG
 
 PHASE18_PARTIAL_TP_MODEL_VERSION = "phase18f_partial_tp_execution"
 
@@ -39,6 +40,7 @@ def partial_tp_model_contract(config: dict[str, Any] | None = None) -> dict[str,
     return {
         "version": PHASE18_PARTIAL_TP_MODEL_VERSION,
         "config": cfg.to_dict(),
+        **({"tp_allocations_by_sleeve": MG.tp_allocations(config)} if (config or {}).get("strategy_name")=="tradetower_portfolio_v21" else {}),
         "notes": [
             "TP1 and TP2 execute as partial limit exits.",
             "TP3 closes the remaining position.",

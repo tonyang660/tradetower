@@ -37,17 +37,29 @@
     "v21_range_mode": {
       "type": "string",
       "default": "legacy",
-      "description": "legacy reference; sweep_reclaim: hourly failed breach and midpoint exits; sweep_retest_short: single next-hour retest; sweep_or_edge_short: original sweep plus a balanced upper-quartile bearish no-sweep entry. Both new modes require isolated range_short and fixed trend management; non-legacy modes require 1h entry."
+      "description": "legacy reference; sweep_reclaim: hourly failed breach and midpoint exits; sweep_retest_short: single next-hour retest; sweep_or_edge_short: original sweep plus a balanced upper-quartile bearish no-sweep entry. Both new modes require isolated range_short; non-legacy modes require 1h entry."
     },
     "v21_trend_management": {
       "type": "string",
       "default": "fixed",
-      "description": "fixed: original stop remains; tp1_half_risk: only V2.1 trend positions tighten their existing stop to -0.5R after actual TP1 fill; no TP2 change. Requires 1h entry."
+      "description": "Legacy compatibility: fixed or tp1_half_risk for both trend sleeves unless overridden by v21_sleeve_management."
     },
     "v21_trend_long_mode": {
       "type": "string",
-      "default": "ema_reclaim",
-      "description": "ema_reclaim: unchanged reference; channel_break_24h: close above previous 24 completed hourly highs in confirmed uptrend. channel_break_24h_expansion: same channel, requires completed local 24h hourly RMS >= prior disjoint 6d RMS; unavailable history skips. Both channel modes require isolated Trend Long, 1h entries, fixed exits and BTC alignment. Research only."
+      "default": "channel_break_24h_expansion",
+      "description": "Reference: 24h channel + local volatility expansion. EMA reclaim and plain channel are experimental historical controls. Channel Long uses 1h entries and always requires aligned BTC for non-BTC assets, including portfolio runs. Other sleeves unchanged."
+    },
+    "v21_sleeve_management": {
+      "type": "object",
+      "default": {
+        "trend_long": "fixed",
+        "trend_short": "fixed",
+        "range_long": "fixed",
+        "range_short": "fixed",
+        "breakout_long": "fixed",
+        "breakout_short": "fixed"
+      },
+      "description": "Exclusive profile per entry sleeve. fixed: unchanged; fast_stop_fallback: zero stop-limit retries on breached close, actual market exit pricing; tp1_half_risk: trend only, actual TP1 then half risk; atr_floor_1_5: channel Trend Long only, stop distance floor 1.5 ATR and R targets/size recalculated. Explicit keys override legacy global trend management. tp_runner_30_30_40: trend only, same target prices with 30/30/40 tranche allocation."
     }
   }
 }

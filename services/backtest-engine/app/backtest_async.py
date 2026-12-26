@@ -67,7 +67,7 @@ def _job_summary(job: dict[str, Any]) -> dict[str, Any]:
             "completed_at", "progress_pct", "current_status", "cancel_requested", "error")
     out = {k: job.get(k) for k in keys}
     out["queue_position"] = _queue_position(job["job_id"])
-    for k in ("strategy_name", "start_time", "end_time", "v2_sleeve", "v21_trend_long_mode"):
+    for k in ("strategy_name", "start_time", "end_time", "v2_sleeve", "v21_trend_long_mode", "v21_sleeve_management", "v21_trend_management"):
         out[k] = job["payload"].get(k)
     return out
 

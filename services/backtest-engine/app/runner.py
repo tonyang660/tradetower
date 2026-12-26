@@ -10,6 +10,7 @@ from config import DEFAULT_MAX_CYCLES, DEFAULT_RISK_PER_TRADE_PCT, DEFAULT_SLIPP
 from strategies.registry import build_strategy
 from strategies.base import StrategyContext
 from strategies.tradetower_portfolio_v2.settings import normalize_v2_payload, persisted_v2_fields
+from strategies.tradetower_portfolio_v21 import management as v21_management
 from strategies.validation import validate_strategy_run_config
 from db import get_conn
 from backtest_storage import RunStorageGuard, runtime_environment
@@ -591,6 +592,7 @@ def _record_protective_orders_for_position(run_id: int, position: dict[str, Any]
     if not config.get("protective_orders_enabled", True):
         return {}
 
+    config = v21_management.tp_config(config, position)
     orders = build_protective_orders_for_position(
         run_id=run_id,
         position_id=int(position["position_id"]),
@@ -1938,7 +1940,7 @@ def run_backtest(payload: dict[str, Any], progress_callback=None, cancel_event=N
                     if partial_tp_event and partial_tp_event["role"] in ("tp1", "tp2"):
                         role = partial_tp_event["role"]
                         tp_price = float(partial_tp_event["target_price"])
-                        tp_size = partial_tp_size(position, role, config)
+                        tp_size = partial_tp_size(position, role, v21_management.tp_config(config, position))
                         if tp_size > 0:
                             tp_gross = realized_gross_for_exit(position, tp_price, tp_size)
                             tp_fee_details = fee_model.fee_details(abs(tp_price * tp_size), "maker")

@@ -1,5 +1,8 @@
 export type V2Sleeve = "all" | "none" | "trend_long" | "trend_short" | "range_long" | "range_short" | "breakout_long" | "breakout_short";
 
+export type V21EntrySleeve = Exclude<V2Sleeve, "all" | "none">;
+export type V21ManagementProfile = "fixed" | "tp1_half_risk" | "fast_stop_fallback" | "atr_floor_1_5" | "tp_runner_30_30_40";
+
 export type BacktestRunConfig = {
   strategy_name: string;
   strategy_version?: string;
@@ -10,7 +13,8 @@ export type BacktestRunConfig = {
   v21_entry_timeframe?: "1h" | "5m";
   v21_range_mode?: "legacy" | "sweep_reclaim" | "sweep_retest_short" | "sweep_or_edge_short";
   v21_trend_long_mode?: "ema_reclaim" | "channel_break_24h" | "channel_break_24h_expansion";
-  v21_trend_management?: "fixed" | "tp1_half_risk";
+  v21_trend_management?: "fixed" | "tp1_half_risk"; // legacy
+  v21_sleeve_management?: Partial<Record<V21EntrySleeve, V21ManagementProfile>>;
   symbols: string[];
   timeframes: string[];
   cycle_timeframe: string;
@@ -163,6 +167,8 @@ export type BacktestJobSummary = {
   end_time?: string | null;
   v2_sleeve?: string | null;
   v21_trend_long_mode?: string | null;
+  v21_sleeve_management?: Partial<Record<V21EntrySleeve, V21ManagementProfile>> | null;
+  v21_trend_management?: "fixed" | "tp1_half_risk" | null;
   progress_pct?: number;
   current_status?: string;
   cancel_requested?: boolean;

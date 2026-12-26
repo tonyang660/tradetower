@@ -25,7 +25,7 @@ import {
   startBacktestAsync,
   validateBacktestRunConfig,
 } from "../lib/backtestApi";
-import type { BacktestJobProgress, BacktestJobSummary, BacktestRunConfig, BacktestRunResponse, BacktestValidationResponse, StrategyOption, V2Sleeve } from "../types/backtests";
+import type { BacktestJobProgress, BacktestJobSummary, BacktestRunConfig, BacktestRunResponse, BacktestValidationResponse, StrategyOption, V2Sleeve, V21EntrySleeve, V21ManagementProfile } from "../types/backtests";
 import BacktestStrategyDetailPanel from "../components/backtest/BacktestStrategyDetailPanel";
 import BacktestValidationPanel from "../components/backtest/BacktestValidationPanel";
 import BacktestExpandedMetricsPanel from "../components/backtest/BacktestExpandedMetricsPanel";
@@ -48,6 +48,15 @@ const V2_SLEEVES: { value: V2Sleeve; label: string }[] = [
   { value: "breakout_long", label: "Breakout Long" },
   { value: "breakout_short", label: "Breakout Short" },
 ];
+
+const V21_ENTRY_SLEEVES = V2_SLEEVES.filter((item): item is { value: V21EntrySleeve; label: string } => item.value !== "all" && item.value !== "none");
+const sleeveManagement = (config: BacktestRunConfig, sleeve: V21EntrySleeve): V21ManagementProfile =>
+  config.v21_sleeve_management?.[sleeve] ?? (sleeve.startsWith("trend_") ? config.v21_trend_management ?? "fixed" : "fixed");
+
+const managementSummary = (value: { v21_sleeve_management?: Partial<Record<V21EntrySleeve, V21ManagementProfile>> | null; v21_trend_management?: "fixed" | "tp1_half_risk" | null } | null | undefined) => {
+  const profiles = Object.entries(value?.v21_sleeve_management ?? {}).filter(([, profile]) => profile !== "fixed");
+  return profiles.length ? profiles.map(([sleeve, profile]) => `${sleeve}: ${profile}`).join(" · ") : value?.v21_trend_management === "tp1_half_risk" && !value?.v21_sleeve_management ? "legacy trend half-risk" : "fixed";
+};
 
 const DEFAULT_CONFIG: BacktestRunConfig = {
   strategy_name: "tradetower_baseline_v1",
@@ -405,11 +414,11 @@ export default function BacktestPage() {
   const payload = useMemo<BacktestRunConfig>(() => {
     const symbols = symbolsText.split(",").map((value) => value.trim().toUpperCase()).filter(Boolean);
     const strategyVersion = strategies.find((item) => item.name === config.strategy_name)?.version;
-    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, v2_compression_enabled, v21_entry_timeframe, v21_range_mode, v21_trend_management, v21_trend_long_mode, ...common } = config;
+    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, v2_compression_enabled, v21_entry_timeframe, v21_range_mode, v21_trend_management, v21_trend_long_mode, v21_sleeve_management: _sleeveManagement, ...common } = config;
     const modelConfig = isPortfolioV2(config.strategy_name)
       ? { v2_sleeve: v2_sleeve ?? "all", v2_btc_alignment: v2_btc_alignment ?? false, sl2_enabled: false, research_experiment_enabled: false }
       : {};
-    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim(), v2_compression_enabled: v2_compression_enabled ?? true, v21_entry_timeframe: v21_entry_timeframe ?? "1h", v21_range_mode: v21_range_mode ?? "legacy", v21_trend_management: v21_trend_management ?? "fixed", v21_trend_long_mode: v21_trend_long_mode ?? "ema_reclaim" } : {}), symbols, strategy_version: strategyVersion });
+    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim(), v2_compression_enabled: v2_compression_enabled ?? true, v21_entry_timeframe: v21_entry_timeframe ?? "1h", v21_range_mode: v21_range_mode ?? "legacy", v21_trend_management: v21_trend_management ?? "fixed", v21_trend_long_mode: v21_trend_long_mode ?? "channel_break_24h_expansion", v21_sleeve_management: Object.fromEntries(V21_ENTRY_SLEEVES.map(({ value }) => [value, sleeveManagement(config, value)])) } : {}), symbols, strategy_version: strategyVersion });
   }, [config, symbolsText, strategies]);
 
   const validation = useMemo(() => {
@@ -418,10 +427,14 @@ export default function BacktestPage() {
     if (!payload.strategy_name) issues.push("Strategy is required.");
     if (isPortfolioV2(payload.strategy_name) && !payload.symbols.includes("BTCUSDT")) issues.push("V2 requires BTCUSDT in the symbol universe.");
     if (payload.strategy_name === V21_NAME && !/^[0-9a-f]{64}$/.test(payload.v2_model_sha256 ?? "")) issues.push("V2.1 requires the trained model SHA-256.");
-    if (payload.strategy_name === V21_NAME && (payload.v21_trend_long_mode === "channel_break_24h" || payload.v21_trend_long_mode === "channel_break_24h_expansion") && (payload.v2_sleeve !== "trend_long" || payload.v21_entry_timeframe !== "1h" || payload.v21_trend_management !== "fixed" || payload.v2_btc_alignment !== true)) issues.push("Trend Long channel continuation requires isolated Trend Long, 1h entries, fixed trend management and BTC alignment.");
-    if (payload.strategy_name === V21_NAME && payload.v21_trend_management === "tp1_half_risk" && payload.v21_entry_timeframe !== "1h") issues.push("Trend TP1 half-risk management requires the hourly entry trigger.");
+    const longActive = payload.v2_sleeve === "all" || payload.v2_sleeve === "trend_long";
+    const shortActive = payload.v2_sleeve === "all" || payload.v2_sleeve === "trend_short";
+    const channelLong = payload.v21_trend_long_mode !== "ema_reclaim";
+    if (payload.strategy_name === V21_NAME && longActive && channelLong && payload.v21_entry_timeframe !== "1h") issues.push("Channel Trend Long requires 1h entries; select experimental EMA for 5m entries.");
+    if (payload.strategy_name === V21_NAME && longActive && !channelLong && sleeveManagement(payload, "trend_long") === "atr_floor_1_5") issues.push("The ATR floor experiment requires channel Trend Long.");
+    if (payload.strategy_name === V21_NAME && payload.v21_entry_timeframe !== "1h" && ((longActive && sleeveManagement(payload, "trend_long") === "tp1_half_risk") || (shortActive && sleeveManagement(payload, "trend_short") === "tp1_half_risk"))) issues.push("Trend TP1 half-risk management requires hourly entries.");
     if (payload.strategy_name === V21_NAME && (payload.v21_range_mode === "sweep_reclaim" || payload.v21_range_mode === "sweep_retest_short" || payload.v21_range_mode === "sweep_or_edge_short") && payload.v21_entry_timeframe !== "1h") issues.push("Sweep/reclaim and retest require the hourly entry trigger.");
-    if (payload.strategy_name === V21_NAME && (payload.v21_range_mode === "sweep_retest_short" || payload.v21_range_mode === "sweep_or_edge_short") && (payload.v2_sleeve !== "range_short" || payload.v21_trend_management !== "fixed")) issues.push("Range Short reconstruction requires the isolated Range Short sleeve and fixed trend management.");
+    if (payload.strategy_name === V21_NAME && (payload.v21_range_mode === "sweep_retest_short" || payload.v21_range_mode === "sweep_or_edge_short") && payload.v2_sleeve !== "range_short") issues.push("Range Short reconstruction requires the isolated Range Short sleeve.");
     if (!payload.symbols.length) issues.push("At least one symbol is required.");
     if (!payload.timeframes.length) issues.push("At least one timeframe is required.");
     if (payload.cycle_timeframe !== "5m") issues.push("Backtest cycle timeframe must be 5m for production parity.");
@@ -589,7 +602,7 @@ export default function BacktestPage() {
                       </Field>
                     ) : null}
                     {config.strategy_name === V21_NAME ? (
-                      <Field label="Range strategy" hint="Sweep/reclaim uses hourly failed breaches and midpoint exits. Short reconstruction modes require the Range Short sleeve, fixed trend management and 1h entries.">
+                      <Field label="Range strategy" hint="Sweep/reclaim uses hourly failed breaches and midpoint exits. Short reconstruction modes require the Range Short sleeve and 1h entries.">
                         <select className={inputClass()} value={config.v21_range_mode ?? "legacy"} onChange={(event) => update("v21_range_mode", event.target.value as "legacy" | "sweep_reclaim" | "sweep_retest_short" | "sweep_or_edge_short")}>
                           <option value="legacy">Legacy — reference</option>
                           <option value="sweep_reclaim">Sweep / reclaim — experimental</option>
@@ -599,21 +612,30 @@ export default function BacktestPage() {
                       </Field>
                     ) : null}
                     {config.strategy_name === V21_NAME ? (
-                      <Field label="Trend Long entry" hint="Channel modes replace EMA reclaim. Expansion also requires local 24h RMS ≥ prior 6d RMS (missing history skips). Both require Trend Long only, 1h entries, fixed exits and BTC alignment.">
-                        <select className={inputClass()} value={config.v21_trend_long_mode ?? "ema_reclaim"} onChange={(event) => update("v21_trend_long_mode", event.target.value as "ema_reclaim" | "channel_break_24h" | "channel_break_24h_expansion")}>
-                          <option value="ema_reclaim">EMA reclaim — reference</option>
-                          <option value="channel_break_24h">24h channel continuation — isolated research</option>
-                          <option value="channel_break_24h_expansion">24h channel + local volatility expansion — isolated research</option>
+                      <Field label="Trend Long entry" hint="Reference: 24h channel + local 24h RMS ≥ prior 6d RMS. Channel entries always require hourly triggers and aligned BTC (non-BTC assets), including in portfolio runs.">
+                        <select className={inputClass()} value={config.v21_trend_long_mode ?? "channel_break_24h_expansion"} onChange={(event) => update("v21_trend_long_mode", event.target.value as "ema_reclaim" | "channel_break_24h" | "channel_break_24h_expansion")}>
+                          <option value="channel_break_24h_expansion">24h channel + volatility expansion — reference</option>
+                          <option value="channel_break_24h">24h channel — experimental control</option>
+                          <option value="ema_reclaim">EMA reclaim — experimental legacy control</option>
                         </select>
                       </Field>
                     ) : null}
                     {config.strategy_name === V21_NAME ? (
-                      <Field label="Trend exit management" hint="After actual TP1 fill, tighten the remaining trend position's existing stop to half its original risk. Other sleeves and TP2 are unchanged.">
-                        <select className={inputClass()} value={config.v21_trend_management ?? "fixed"} onChange={(event) => update("v21_trend_management", event.target.value as "fixed" | "tp1_half_risk")}>
-                          <option value="fixed">Fixed — reference</option>
-                          <option value="tp1_half_risk">TP1 half-risk — experimental</option>
-                        </select>
-                      </Field>
+                      <div className="grid gap-2">
+                        <p className="text-sm font-medium text-white/90">Position management by entry sleeve</p>
+                        <p className="text-xs text-white/50">Fixed retains existing exits. Test one change per sleeve; the profile stays with the position after regime changes.</p>
+                        {V21_ENTRY_SLEEVES.filter(({ value }) => (config.v2_sleeve ?? "all") === "all" || config.v2_sleeve === value).map(({ value, label }) => (
+                          <Field key={value} label={label}>
+                            <select className={inputClass()} value={sleeveManagement(config, value)} onChange={(event) => update("v21_sleeve_management", { ...config.v21_sleeve_management, [value]: event.target.value as V21ManagementProfile })}>
+                              <option value="fixed">Fixed — reference</option>
+                              <option value="fast_stop_fallback">Immediate fallback on breached stop — experimental</option>
+                              {value.startsWith("trend_") && <option value="tp1_half_risk">TP1 half-risk stop — experimental</option>}
+                              {value.startsWith("trend_") && <option value="tp_runner_30_30_40">TP allocation 30 / 30 / 40 — experimental</option>}
+                              {value === "trend_long" && <option value="atr_floor_1_5">Initial stop floor 1.5 ATR — experimental</option>}
+                            </select>
+                          </Field>
+                        ))}
+                      </div>
                     ) : null}
                     <Field label="V2 strategy sleeve">
                       <select className={inputClass()} value={config.v2_sleeve ?? "all"} onChange={(event) => update("v2_sleeve", event.target.value as V2Sleeve)}>
@@ -621,7 +643,7 @@ export default function BacktestPage() {
                       </select>
                     </Field>
                     <label className="flex items-center justify-between gap-3 text-sm text-white/80">
-                      BTC directional alignment
+                      <span>BTC directional alignment {config.strategy_name === V21_NAME ? <span className="block text-xs text-white/50">Channel Trend Long always uses BTC alignment; toggle controls other eligible directional sleeves.</span> : null}</span>
                       <input type="checkbox" checked={config.v2_btc_alignment ?? false} onChange={(event) => update("v2_btc_alignment", event.target.checked)} className="h-4 w-4 accent-cyan-300" />
                     </label>
                     {config.strategy_name === V21_NAME ? (
@@ -816,6 +838,7 @@ export default function BacktestPage() {
 
                   {selectedJobId ? <div className="mt-2 space-y-1 text-xs text-white/45">
                     <div>{textValue(activeJob?.payload?.strategy_name ?? selectedJobSummary?.strategy_name)} · {textValue(activeJob?.payload?.v2_sleeve ?? selectedJobSummary?.v2_sleeve)} · {textValue(activeJob?.payload?.v21_trend_long_mode ?? selectedJobSummary?.v21_trend_long_mode)}</div>
+                    <div className="text-xs text-white/50">{managementSummary(activeJob?.payload ?? selectedJobSummary)}</div>
                     <div>{textValue(activeJob?.payload?.start_time ?? selectedJobSummary?.start_time)} → {textValue(activeJob?.payload?.end_time ?? selectedJobSummary?.end_time)}</div>
                     {activeJob?.error ? <div className="text-rose-200">{activeJob.error}</div> : null}
                   </div> : null}
@@ -926,7 +949,7 @@ export default function BacktestPage() {
                           {job.status === "queued" ? `Queued #${job.queue_position ?? "—"}` : job.status === "running" ? `Running · ${(job.progress_pct ?? 0).toFixed(1)}%` : job.status}
                         </span>
                       </td>
-                      <td className="px-4 py-3"><div>{textValue(job.strategy_name)}</div><div className="text-xs text-white/40">{job.v2_sleeve ?? ""} {job.v21_trend_long_mode ?? ""}</div><div className="text-xs text-white/40">{job.start_time?.slice(0, 10)} → {job.end_time?.slice(0, 10)}</div></td>
+                      <td className="px-4 py-3"><div>{textValue(job.strategy_name)}</div><div className="text-xs text-white/40">{job.v2_sleeve ?? ""} {job.v21_trend_long_mode ?? ""}</div>{job.strategy_name === V21_NAME && <div className="text-xs text-white/40">{managementSummary(job)}</div>}<div className="text-xs text-white/40">{job.start_time?.slice(0, 10)} → {job.end_time?.slice(0, 10)}</div></td>
                       <td className="px-4 py-3">—</td>
                       <td className="px-4 py-3">—</td>
                       <td className="px-4 py-3">

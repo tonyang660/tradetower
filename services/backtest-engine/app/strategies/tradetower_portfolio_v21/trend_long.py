@@ -2,11 +2,12 @@
 from math import isfinite
 
 VERSION = "phase19e35b_trend_long_channel_v1"
-REFERENCE = "ema_reclaim"
+EMA_MODE = "ema_reclaim"
 MODE = "channel_break_24h"
 EXPANSION_MODE = "channel_break_24h_expansion"
+REFERENCE = EXPANSION_MODE
 CHANNEL_MODES = (MODE, EXPANSION_MODE)
-MODES = (REFERENCE, *CHANNEL_MODES)
+MODES = (EMA_MODE, *CHANNEL_MODES)
 GATE_VERSION = "phase19e35c_local_rms_expansion_v1"
 
 
@@ -34,7 +35,7 @@ def volatility_gate(vol, cutoff):
                         ratio=ratio, threshold=1.0, outcome=outcome)
 
 
-def route(trigger, ctx):
+def route(trigger, ctx, *, atr_floor=0.75):
     """All context excludes trigger; trigger is one completed 1h candle.
     No direction/volatility lookahead, no fallback to EMA reclaim.
     """
@@ -45,7 +46,7 @@ def route(trigger, ctx):
         return dict(sleeve="trend_long", reason="INVALID_LEVELS")
     if p <= hi:
         return dict(sleeve=None, reason="V21_TREND_LONG_NO_CHANNEL_BREAK")
-    risk = max(p - (hi - .5 * scale), .75 * scale)
+    risk = max(p - (hi - .5 * scale), atr_floor * scale)
     stop = p - risk
     if risk > 3 * scale:
         return dict(sleeve="trend_long", reason="STOP_TOO_WIDE")

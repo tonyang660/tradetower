@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, asdict
 from typing import Any
+from strategies.tradetower_portfolio_v21 import management as MG
 
 
 PHASE18_PROTECTIVE_ORDER_MODEL_VERSION = "phase18e_protective_orders_repriced_to_actual_entry"
@@ -44,6 +45,7 @@ def protective_order_model_contract(config: dict[str, Any] | None = None) -> dic
     return {
         "version": PHASE18_PROTECTIVE_ORDER_MODEL_VERSION,
         "config": cfg.to_dict(),
+        **({"tp_allocations_by_sleeve": MG.tp_allocations(config)} if (config or {}).get("strategy_name")=="tradetower_portfolio_v21" else {}),
         "notes": [
             "Protective orders are created when a backtest position opens.",
             "SL and TP levels are repriced from the actual filled entry price.",

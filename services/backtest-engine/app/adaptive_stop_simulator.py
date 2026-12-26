@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, asdict
 from typing import Any
 from math import isfinite
+from strategies.tradetower_portfolio_v21 import management as MG
 
 PHASE18_ADAPTIVE_STOP_MODEL_VERSION = "phase18i_hf1_adaptive_stop_parity"
 V21_TREND_STOP_VERSION = "phase19e33_trend_tp1_half_risk_v1"
@@ -32,12 +33,13 @@ class AdaptiveStopConfig:
 
 def adaptive_stop_model_contract(config: dict[str, Any] | None = None) -> dict[str, Any]:
     cfg = AdaptiveStopConfig.from_config(config or {})
-    if (config or {}).get("strategy_name") == "tradetower_portfolio_v21" and (config or {}).get("v21_trend_management") == "tp1_half_risk":
+    if (config or {}).get("strategy_name") == "tradetower_portfolio_v21" and "tp1_half_risk" in MG.resolve(config).values():
         return {
             "version": V21_TREND_STOP_VERSION,
             "config": {"enabled": True, "mode": "tp1_half_risk", "global_adaptive_stop_enabled": cfg.enabled},
             "implemented_rules": {
-                "scope": "entry sleeve trend_long or trend_short only",
+                "scope": "configured entry sleeve trend_long or trend_short only",
+                "sleeve_management": MG.resolve(config),
                 "tp1_half_risk": "after actual TP1 fill, tighten existing remaining-size stop to halfway between original stop and actual entry",
                 "tp2": "no additional change",
             },
@@ -118,7 +120,7 @@ def build_adaptive_stop_update(
     config: dict[str, Any],
 ) -> dict[str, Any] | None:
     if config.get("strategy_name") == "tradetower_portfolio_v21":
-        if config.get("v21_trend_management", "fixed") != "tp1_half_risk":
+        if MG.position_profile(config, position) != "tp1_half_risk":
             return None
         return _v21_trend_tp1_update(position=position, trigger_role=trigger_role, timestamp=timestamp)
     cfg = AdaptiveStopConfig.from_config(config)

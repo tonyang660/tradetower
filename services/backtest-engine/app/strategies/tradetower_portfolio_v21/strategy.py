@@ -11,6 +11,7 @@ from . import range_reversion as R
 from . import range_retest as RR
 from . import range_edge as RE
 from . import trend_long as TL
+from . import management as MG
 from strategies.tradetower_portfolio_v2.settings import DEFAULTS
 
 class TradeTowerPortfolioV21Strategy:
@@ -25,13 +26,14 @@ class TradeTowerPortfolioV21Strategy:
         if self.config["v21_entry_timeframe"] not in ("1h","5m"):raise ValueError("invalid_v21_entry_timeframe")
         if self.config["v21_range_mode"] not in (*R.MODES,RR.MODE,RE.MODE):raise ValueError("invalid_v21_range_mode")
         if self.config["v21_range_mode"] in (R.MODE,RR.MODE,RE.MODE) and self.config["v21_entry_timeframe"]!="1h":raise ValueError("v21_sweep_reclaim_requires_hourly_entry")
-        if self.config["v21_range_mode"] in (RR.MODE,RE.MODE) and (self.config["v2_sleeve"]!="range_short" or self.config.get("v21_trend_management","fixed")!="fixed"):
-            raise ValueError("v21_range_reconstruction_requires_isolated_range_short_fixed_management")
+        if self.config["v21_range_mode"] in (RR.MODE,RE.MODE) and self.config["v2_sleeve"]!="range_short":
+            raise ValueError("v21_range_reconstruction_requires_isolated_range_short")
         if self.config["v21_trend_long_mode"] not in TL.MODES:raise ValueError("invalid_v21_trend_long_mode")
-        if self.config["v21_trend_long_mode"] in TL.CHANNEL_MODES and (self.config["v2_sleeve"]!="trend_long" or
-                self.config["v21_entry_timeframe"]!="1h" or self.config.get("v21_trend_management","fixed")!="fixed" or
-                self.config["v2_btc_alignment"] is not True):
-            raise ValueError("v21_channel_break_requires_isolated_trend_long_hourly_fixed_btc_alignment")
+        if MG.active(self.config,"trend_long") and self.config["v21_trend_long_mode"] in TL.CHANNEL_MODES and self.config["v21_entry_timeframe"]!="1h":
+            raise ValueError("v21_channel_break_requires_hourly_trend_long")
+        if problems := MG.errors(self.config):
+            raise ValueError("; ".join(problems))
+        self.management=MG.resolve(self.config)
         self._range_retest=RR.Router() if self.config["v21_range_mode"]==RR.MODE else None
         self._timing_setups={};self._timing_counts=Counter()
         self._decision_timestamp=None;self._cycle_decisions={}
@@ -114,17 +116,20 @@ class TradeTowerPortfolioV21Strategy:
                 if self.config["v21_range_mode"]==RE.MODE:
                     plan,edge_debug=RE.extend(plan,range_debug)
                     if edge_debug is not None:debug["range_edge_research"]=edge_debug
-            elif state=="trend_up" and self.config["v21_trend_long_mode"] in TL.CHANNEL_MODES:
-                plan=TL.route(trigger,ctx)
+            elif state=="trend_up" and MG.active(self.config,"trend_long") and self.config["v21_trend_long_mode"] in TL.CHANNEL_MODES:
+                plan=TL.route(trigger,ctx,atr_floor=1.5 if self.management["trend_long"]=="atr_floor_1_5" else 0.75)
             else:
                 plan=C.route(prior,trigger,ctx)
-            if not fast and state=="trend_up" and self.config["v2_sleeve"]=="trend_long":
+            if not fast and state=="trend_up" and MG.active(self.config,"trend_long"):
                 debug={**debug,"trend_long_research":TL.telemetry(self.config["v21_trend_long_mode"],prior,trigger,ctx,plan)}
             sleeve=plan.get("sleeve")
             if plan["reason"]!="ENTRY_CANDIDATE":return decision(plan["reason"],ctx["regime"],macro,sleeve,debug)
             debug["proposed_sleeve"]=sleeve
             if self.config["v2_sleeve"] not in ("all",sleeve):return decision("V2_SLEEVE_DISABLED",ctx["regime"],macro,sleeve,debug)
-            if self.config["v2_btc_alignment"] and symbol!="BTCUSDT" and not sleeve.startswith("range_") and macro!=("bullish" if plan["side"]=="long" else "bearish"):
+            # Channel Long always retains its researched BTC alignment, even
+            # when global alignment is off for the other portfolio sleeves.
+            channel_long = sleeve=="trend_long" and self.config["v21_trend_long_mode"] in TL.CHANNEL_MODES
+            if (self.config["v2_btc_alignment"] or channel_long) and symbol!="BTCUSDT" and not sleeve.startswith("range_") and macro!=("bullish" if plan["side"]=="long" else "bearish"):
                 return decision("V2_BTC_ALIGNMENT_REJECTED",ctx["regime"],macro,sleeve,debug)
             if state=="trend_up" and sleeve=="trend_long" and self.config["v21_trend_long_mode"]==TL.EXPANSION_MODE:
                 reason, gate=TL.volatility_gate(debug.get("volatility"),t)
@@ -133,6 +138,7 @@ class TradeTowerPortfolioV21Strategy:
             if state=="compression" and not self.config["v2_compression_enabled"]:
                 debug["compression_ablation"]=True
                 return decision("V21_COMPRESSION_DISABLED",ctx["regime"],macro,sleeve,debug)
+            debug["management"]={"version":MG.VERSION,"sleeve":sleeve,"profile":self.management[sleeve]}
             if fast:record["used"]=True
             return decision("V2_ENTRY_CANDIDATE",ctx["regime"],macro,sleeve,debug,plan)
 

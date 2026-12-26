@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, asdict
 from typing import Any
 
+from strategies.tradetower_portfolio_v21 import management as MG
+
 PHASE18_STOP_LOSS_MODEL_VERSION = "phase18g_hf1_stop_limit_maker_then_market_fallback"
 
 
@@ -50,6 +52,7 @@ def stop_loss_model_contract(config: dict[str, Any] | None = None) -> dict[str, 
     return {
         "version": PHASE18_STOP_LOSS_MODEL_VERSION,
         "config": cfg.to_dict(),
+        **({"sleeve_management": MG.resolve(config), "fast_fallback": "First observed stop-breached close: market fallback, zero reprices. Taker/slippage still applied."} if (config or {}).get("strategy_name")=="tradetower_portfolio_v21" else {}),
         "notes": [
             "Protective stop-limit fills at the stop price use maker fees.",
             "If price closes beyond the stop, the backtest records repricing attempts instead of instantly filling.",
@@ -85,7 +88,9 @@ def evaluate_stop_loss_order(
     timestamp,
     config: dict[str, Any],
 ) -> dict[str, Any]:
-    cfg = StopLossSimulationConfig.from_config(config)
+    profile = MG.position_profile(config, position)
+    effective_config = {**config, "stop_limit_max_reprice_attempts": 0} if profile == "fast_stop_fallback" else config
+    cfg = StopLossSimulationConfig.from_config(effective_config)
     side = str(position["side"]).lower()
     original_stop_price = float(original_stop_price)
     latest_price = float(latest_price)
@@ -109,6 +114,7 @@ def evaluate_stop_loss_order(
         "stop_reprice_buffer_bps": cfg.stop_reprice_buffer_bps,
         "max_reprice_attempts": cfg.stop_limit_max_reprice_attempts,
         "reason": "STOP_LOSS",
+        **({"sleeve_management_profile": profile} if config.get("strategy_name")=="tradetower_portfolio_v21" else {}),
     }
 
     if not breached:
