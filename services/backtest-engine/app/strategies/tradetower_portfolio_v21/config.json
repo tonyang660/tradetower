@@ -43,6 +43,11 @@
       "type": "string",
       "default": "fixed",
       "description": "fixed: original stop remains; tp1_half_risk: only V2.1 trend positions tighten their existing stop to -0.5R after actual TP1 fill; no TP2 change. Requires 1h entry."
+    },
+    "v21_trend_long_mode": {
+      "type": "string",
+      "default": "ema_reclaim",
+      "description": "ema_reclaim: unchanged reference; channel_break_24h: close above previous 24 completed hourly highs in confirmed uptrend. Requires isolated Trend Long, 1h entries, fixed exit management and BTC alignment. Research only."
     }
   }
 }

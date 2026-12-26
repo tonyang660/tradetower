@@ -1,0 +1,299 @@
+{
+  "rules": "Prior 24 completed hourly candle high, current completed close above it, same frozen active/qualified uptrend and BTC context, stop prior high - .5 prior ATR with .75 floor/3 cap, 1/2/3R targets retained. No candle-body filter; distinct from transition breakout. Proposed count only, directional returns are gross close marks.",
+  "counts": {
+    "qualified_aligned": 10924,
+    "channel_break": 950,
+    "eligible": 924,
+    "geometry_rejected": 26
+  },
+  "overlap": 2,
+  "results": {
+    "EMA_reclaim_reference": {
+      "proposals": 371,
+      "quarters": {
+        "Q1": 60,
+        "Q2": 126,
+        "Q3": 123,
+        "Q4": 62
+      },
+      "horizons": {
+        "6": {
+          "n": 371,
+          "mean_pct": 0.0065492981101390145,
+          "median_pct": -0.07553118124199454,
+          "positive_pct": 47.97843665768194,
+          "quarters": {
+            "Q1": {
+              "n": 60,
+              "mean_pct": 0.09479965333762183,
+              "median_pct": 0.171950379485164,
+              "positive_pct": 53.333333333333336
+            },
+            "Q2": {
+              "n": 126,
+              "mean_pct": 0.060710689544023165,
+              "median_pct": 0.20687685574490855,
+              "positive_pct": 53.96825396825397
+            },
+            "Q3": {
+              "n": 123,
+              "mean_pct": -0.18375133065140276,
+              "median_pct": -0.45102762544206865,
+              "positive_pct": 41.46341463414634
+            },
+            "Q4": {
+              "n": 62,
+              "mean_pct": 0.1886076965512885,
+              "median_pct": -0.16274449291731052,
+              "positive_pct": 43.54838709677419
+            }
+          },
+          "excluding_ZEC": {
+            "n": 353,
+            "mean_pct": -0.04373944813771758,
+            "median_pct": -0.1232473993668104,
+            "positive_pct": 47.59206798866855
+          },
+          "removing_top_1pct": {
+            "n": 367,
+            "mean_pct": -0.10440314991121671,
+            "median_pct": -0.08903278025090833,
+            "positive_pct": 47.41144414168937
+          }
+        },
+        "24": {
+          "n": 371,
+          "mean_pct": -0.19499037471027325,
+          "median_pct": -0.4848649628421242,
+          "positive_pct": 42.857142857142854,
+          "quarters": {
+            "Q1": {
+              "n": 60,
+              "mean_pct": -0.03117965859846584,
+              "median_pct": -0.024965792186187885,
+              "positive_pct": 50.0
+            },
+            "Q2": {
+              "n": 126,
+              "mean_pct": -0.08933543650634677,
+              "median_pct": -0.09992994955848045,
+              "positive_pct": 46.82539682539682
+            },
+            "Q3": {
+              "n": 123,
+              "mean_pct": 0.19965576990958075,
+              "median_pct": -0.4307520436552692,
+              "positive_pct": 43.90243902439025
+            },
+            "Q4": {
+              "n": 62,
+              "mean_pct": -1.351162003236809,
+              "median_pct": -1.579731875425766,
+              "positive_pct": 25.806451612903224
+            }
+          },
+          "excluding_ZEC": {
+            "n": 353,
+            "mean_pct": -0.2011854580008823,
+            "median_pct": -0.4848649628421242,
+            "positive_pct": 42.492917847025495
+          },
+          "removing_top_1pct": {
+            "n": 367,
+            "mean_pct": -0.394295820249166,
+            "median_pct": -0.4923285316106196,
+            "positive_pct": 42.23433242506812
+          }
+        },
+        "72": {
+          "n": 371,
+          "mean_pct": 0.10117809262334825,
+          "median_pct": -0.0790706161425625,
+          "positive_pct": 48.517520215633425,
+          "quarters": {
+            "Q1": {
+              "n": 60,
+              "mean_pct": -3.2953915387588197,
+              "median_pct": -4.114249725653157,
+              "positive_pct": 28.333333333333332
+            },
+            "Q2": {
+              "n": 126,
+              "mean_pct": -0.5133662128008151,
+              "median_pct": 0.2523626163975612,
+              "positive_pct": 53.96825396825397
+            },
+            "Q3": {
+              "n": 123,
+              "mean_pct": 2.541536258276123,
+              "median_pct": 1.9267322728498293,
+              "positive_pct": 56.09756097560975
+            },
+            "Q4": {
+              "n": 62,
+              "mean_pct": -0.2042621333269209,
+              "median_pct": -0.8646995296610116,
+              "positive_pct": 41.935483870967744
+            }
+          },
+          "excluding_ZEC": {
+            "n": 353,
+            "mean_pct": -0.21461606472824357,
+            "median_pct": -0.2069236346060932,
+            "positive_pct": 47.02549575070822
+          },
+          "removing_top_1pct": {
+            "n": 367,
+            "mean_pct": -0.26766955779826607,
+            "median_pct": -0.1408868456176826,
+            "positive_pct": 47.956403269754766
+          }
+        }
+      }
+    },
+    "24h_channel_break": {
+      "proposals": 924,
+      "quarters": {
+        "Q1": 140,
+        "Q2": 234,
+        "Q3": 417,
+        "Q4": 133
+      },
+      "horizons": {
+        "6": {
+          "n": 924,
+          "mean_pct": 0.4411445314742034,
+          "median_pct": 0.04234777688286728,
+          "positive_pct": 50.75757575757576,
+          "quarters": {
+            "Q1": {
+              "n": 140,
+              "mean_pct": 0.11805267053309636,
+              "median_pct": -0.10718744507517974,
+              "positive_pct": 47.857142857142854
+            },
+            "Q2": {
+              "n": 234,
+              "mean_pct": 0.4614806223693853,
+              "median_pct": -0.026953730688450417,
+              "positive_pct": 49.14529914529915
+            },
+            "Q3": {
+              "n": 417,
+              "mean_pct": 0.6040759140974357,
+              "median_pct": 0.23607945294692456,
+              "positive_pct": 54.91606714628298
+            },
+            "Q4": {
+              "n": 133,
+              "mean_pct": 0.23461692777792142,
+              "median_pct": -0.40079850203494916,
+              "positive_pct": 43.609022556390975
+            }
+          },
+          "excluding_ZEC": {
+            "n": 883,
+            "mean_pct": 0.4495278582637817,
+            "median_pct": 0.05180016948653776,
+            "positive_pct": 51.18912797281993
+          },
+          "removing_top_1pct": {
+            "n": 914,
+            "mean_pct": 0.29231409148028736,
+            "median_pct": 0.015022517336527041,
+            "positive_pct": 50.21881838074398
+          }
+        },
+        "24": {
+          "n": 924,
+          "mean_pct": 0.6208043314110306,
+          "median_pct": -0.35096550763229484,
+          "positive_pct": 46.64502164502164,
+          "quarters": {
+            "Q1": {
+              "n": 140,
+              "mean_pct": 0.36410703857813487,
+              "median_pct": -0.01046802474949371,
+              "positive_pct": 50.0
+            },
+            "Q2": {
+              "n": 234,
+              "mean_pct": 0.05062885292377111,
+              "median_pct": -0.3509596826392958,
+              "positive_pct": 45.2991452991453
+            },
+            "Q3": {
+              "n": 417,
+              "mean_pct": 0.6536073692823824,
+              "median_pct": -0.2808720795255404,
+              "positive_pct": 47.48201438848921
+            },
+            "Q4": {
+              "n": 133,
+              "mean_pct": 1.7913292650220862,
+              "median_pct": -0.825444907232098,
+              "positive_pct": 42.857142857142854
+            }
+          },
+          "excluding_ZEC": {
+            "n": 883,
+            "mean_pct": 0.3874275100099082,
+            "median_pct": -0.31266284523188137,
+            "positive_pct": 46.88561721404304
+          },
+          "removing_top_1pct": {
+            "n": 914,
+            "mean_pct": 0.21269752048662918,
+            "median_pct": -0.41368541991925745,
+            "positive_pct": 46.06126914660832
+          }
+        },
+        "72": {
+          "n": 924,
+          "mean_pct": 1.3090058939298232,
+          "median_pct": 0.35869461673410097,
+          "positive_pct": 52.81385281385281,
+          "quarters": {
+            "Q1": {
+              "n": 140,
+              "mean_pct": -3.671360182256355,
+              "median_pct": -2.048638245785334,
+              "positive_pct": 35.714285714285715
+            },
+            "Q2": {
+              "n": 234,
+              "mean_pct": 2.080625948536253,
+              "median_pct": 2.0510330128432397,
+              "positive_pct": 64.52991452991454
+            },
+            "Q3": {
+              "n": 417,
+              "mean_pct": 2.7738495585409777,
+              "median_pct": 1.0424267695194445,
+              "positive_pct": 55.63549160671463
+            },
+            "Q4": {
+              "n": 133,
+              "mean_pct": 0.6011288243456807,
+              "median_pct": -1.44139691952887,
+              "positive_pct": 41.35338345864662
+            }
+          },
+          "excluding_ZEC": {
+            "n": 883,
+            "mean_pct": 1.0962750672251493,
+            "median_pct": 0.36400554675120045,
+            "positive_pct": 53.001132502831254
+          },
+          "removing_top_1pct": {
+            "n": 914,
+            "mean_pct": 0.7377792762314946,
+            "median_pct": 0.3254419340610437,
+            "positive_pct": 52.29759299781182
+          }
+        }
+      }
+    }
+  },
+  "note": "Reused 2025 development. This one predeclared structural candidate is not a tradable backtest result or proof of edge. No threshold sweep."
+}

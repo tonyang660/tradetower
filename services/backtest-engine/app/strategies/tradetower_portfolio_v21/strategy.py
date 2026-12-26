@@ -10,6 +10,7 @@ from . import entry_timing as T
 from . import range_reversion as R
 from . import range_retest as RR
 from . import range_edge as RE
+from . import trend_long as TL
 from strategies.tradetower_portfolio_v2.settings import DEFAULTS
 
 class TradeTowerPortfolioV21Strategy:
@@ -18,7 +19,7 @@ class TradeTowerPortfolioV21Strategy:
         required_timeframes=["5m","15m","1h","4h"],required_indicators=["EMA20/50 (4h)","EMA20 (1h)","ATR14","price efficiency","range boundaries"],
         tags=["phase19e","experimental","no_live","one_regime_one_sleeve"])
     def __init__(self,config=None):
-        self.config={**DEFAULTS,"v2_compression_enabled":True,"v21_entry_timeframe":"1h","v21_range_mode":"legacy",**(config or {})}
+        self.config={**DEFAULTS,"v2_compression_enabled":True,"v21_entry_timeframe":"1h","v21_range_mode":"legacy","v21_trend_long_mode":TL.REFERENCE,**(config or {})}
         if self.config["v2_sleeve"] not in C.MODES or type(self.config["v2_btc_alignment"]) is not bool:raise ValueError("invalid V2 config")
         if type(self.config["v2_compression_enabled"]) is not bool:raise ValueError("v2_compression_enabled_must_be_boolean")
         if self.config["v21_entry_timeframe"] not in ("1h","5m"):raise ValueError("invalid_v21_entry_timeframe")
@@ -26,6 +27,11 @@ class TradeTowerPortfolioV21Strategy:
         if self.config["v21_range_mode"] in (R.MODE,RR.MODE,RE.MODE) and self.config["v21_entry_timeframe"]!="1h":raise ValueError("v21_sweep_reclaim_requires_hourly_entry")
         if self.config["v21_range_mode"] in (RR.MODE,RE.MODE) and (self.config["v2_sleeve"]!="range_short" or self.config.get("v21_trend_management","fixed")!="fixed"):
             raise ValueError("v21_range_reconstruction_requires_isolated_range_short_fixed_management")
+        if self.config["v21_trend_long_mode"] not in TL.MODES:raise ValueError("invalid_v21_trend_long_mode")
+        if self.config["v21_trend_long_mode"]==TL.MODE and (self.config["v2_sleeve"]!="trend_long" or
+                self.config["v21_entry_timeframe"]!="1h" or self.config.get("v21_trend_management","fixed")!="fixed" or
+                self.config["v2_btc_alignment"] is not True):
+            raise ValueError("v21_channel_break_requires_isolated_trend_long_hourly_fixed_btc_alignment")
         self._range_retest=RR.Router() if self.config["v21_range_mode"]==RR.MODE else None
         self._timing_setups={};self._timing_counts=Counter()
         self._decision_timestamp=None;self._cycle_decisions={}
@@ -108,8 +114,12 @@ class TradeTowerPortfolioV21Strategy:
                 if self.config["v21_range_mode"]==RE.MODE:
                     plan,edge_debug=RE.extend(plan,range_debug)
                     if edge_debug is not None:debug["range_edge_research"]=edge_debug
+            elif state=="trend_up" and self.config["v21_trend_long_mode"]==TL.MODE:
+                plan=TL.route(trigger,ctx)
             else:
                 plan=C.route(prior,trigger,ctx)
+            if not fast and state=="trend_up" and self.config["v2_sleeve"]=="trend_long":
+                debug={**debug,"trend_long_research":TL.telemetry(self.config["v21_trend_long_mode"],prior,trigger,ctx,plan)}
             sleeve=plan.get("sleeve")
             if plan["reason"]!="ENTRY_CANDIDATE":return decision(plan["reason"],ctx["regime"],macro,sleeve,debug)
             debug["proposed_sleeve"]=sleeve

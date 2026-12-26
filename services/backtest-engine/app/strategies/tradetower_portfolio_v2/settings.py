@@ -10,10 +10,10 @@ FIXED={"protective_orders_enabled":True,"partial_tp_enabled":True,"tp1_close_pct
        "research_experiment_enabled":False}
 def normalize_v2_payload(payload):
     if payload.get("strategy_name") not in (NAME,"tradetower_portfolio_v21"):return payload
-    return {**DEFAULTS,**({"v2_compression_enabled":True,"v21_entry_timeframe":"1h","v21_range_mode":"legacy","v21_trend_management":"fixed"} if payload.get("strategy_name")=="tradetower_portfolio_v21" else {}),**payload,**FIXED,**({"strategy_version":"0.2.0"} if payload.get("strategy_name")=="tradetower_portfolio_v21" and not payload.get("strategy_version") else {})}
+    return {**DEFAULTS,**({"v2_compression_enabled":True,"v21_entry_timeframe":"1h","v21_range_mode":"legacy","v21_trend_management":"fixed","v21_trend_long_mode":"ema_reclaim"} if payload.get("strategy_name")=="tradetower_portfolio_v21" else {}),**payload,**FIXED,**({"strategy_version":"0.2.0"} if payload.get("strategy_name")=="tradetower_portfolio_v21" and not payload.get("strategy_version") else {})}
 def persisted_v2_fields(payload):
     if payload.get("strategy_name")=="tradetower_portfolio_v21":
-        return {**{k:payload[k] for k in KEYS},"v2_model_sha256":payload.get("v2_model_sha256"),"v2_compression_enabled":payload.get("v2_compression_enabled",True),"v21_entry_timeframe":payload.get("v21_entry_timeframe","1h"),"v21_range_mode":payload.get("v21_range_mode","legacy"),"v21_trend_management":payload.get("v21_trend_management","fixed")}
+        return {**{k:payload[k] for k in KEYS},"v2_model_sha256":payload.get("v2_model_sha256"),"v2_compression_enabled":payload.get("v2_compression_enabled",True),"v21_entry_timeframe":payload.get("v21_entry_timeframe","1h"),"v21_range_mode":payload.get("v21_range_mode","legacy"),"v21_trend_management":payload.get("v21_trend_management","fixed"),"v21_trend_long_mode":payload.get("v21_trend_long_mode","ema_reclaim")}
     return {k:payload[k] for k in KEYS} if payload.get("strategy_name")==NAME else {}
 def v2_errors(payload):
     if payload.get("strategy_name") not in (NAME,"tradetower_portfolio_v21"):return []
@@ -23,6 +23,12 @@ def v2_errors(payload):
     if payload.get("strategy_name")=="tradetower_portfolio_v21" and type(payload.get("v2_compression_enabled",True)) is not bool:errors.append("v2_compression_enabled_must_be_boolean")
     if payload.get("strategy_name")=="tradetower_portfolio_v21" and payload.get("v21_entry_timeframe","1h") not in ("1h","5m"):errors.append("invalid_v21_entry_timeframe")
     if payload.get("strategy_name")=="tradetower_portfolio_v21":
+        mode=payload.get("v21_trend_long_mode","ema_reclaim")
+        if mode not in ("ema_reclaim","channel_break_24h"):errors.append("invalid_v21_trend_long_mode")
+        if mode=="channel_break_24h" and (payload.get("v2_sleeve","all")!="trend_long" or
+                payload.get("v21_entry_timeframe","1h")!="1h" or payload.get("v21_trend_management","fixed")!="fixed" or
+                payload.get("v2_btc_alignment",False) is not True):
+            errors.append("v21_channel_break_requires_isolated_trend_long_hourly_fixed_btc_alignment")
         if payload.get("v21_trend_management","fixed") not in ("fixed","tp1_half_risk"):errors.append("invalid_v21_trend_management")
         if payload.get("v21_trend_management","fixed")=="tp1_half_risk" and payload.get("v21_entry_timeframe","1h")!="1h":errors.append("v21_trend_management_requires_hourly_entry")
         if payload.get("v21_range_mode","legacy") not in ("legacy","sweep_reclaim","sweep_retest_short","sweep_or_edge_short"):errors.append("invalid_v21_range_mode")

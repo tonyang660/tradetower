@@ -333,11 +333,11 @@ export default function BacktestPage() {
   const payload = useMemo<BacktestRunConfig>(() => {
     const symbols = symbolsText.split(",").map((value) => value.trim().toUpperCase()).filter(Boolean);
     const strategyVersion = strategies.find((item) => item.name === config.strategy_name)?.version;
-    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, v2_compression_enabled, v21_entry_timeframe, v21_range_mode, v21_trend_management, ...common } = config;
+    const { v2_sleeve, v2_btc_alignment, v2_model_sha256, v2_compression_enabled, v21_entry_timeframe, v21_range_mode, v21_trend_management, v21_trend_long_mode, ...common } = config;
     const modelConfig = isPortfolioV2(config.strategy_name)
       ? { v2_sleeve: v2_sleeve ?? "all", v2_btc_alignment: v2_btc_alignment ?? false, sl2_enabled: false, research_experiment_enabled: false }
       : {};
-    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim(), v2_compression_enabled: v2_compression_enabled ?? true, v21_entry_timeframe: v21_entry_timeframe ?? "1h", v21_range_mode: v21_range_mode ?? "legacy", v21_trend_management: v21_trend_management ?? "fixed" } : {}), symbols, strategy_version: strategyVersion });
+    return normalizeBacktestTimelineConfig({ ...common, ...modelConfig, ...(config.strategy_name === V21_NAME ? { v2_model_sha256: (v2_model_sha256 ?? "").trim(), v2_compression_enabled: v2_compression_enabled ?? true, v21_entry_timeframe: v21_entry_timeframe ?? "1h", v21_range_mode: v21_range_mode ?? "legacy", v21_trend_management: v21_trend_management ?? "fixed", v21_trend_long_mode: v21_trend_long_mode ?? "ema_reclaim" } : {}), symbols, strategy_version: strategyVersion });
   }, [config, symbolsText, strategies]);
 
   const validation = useMemo(() => {
@@ -346,6 +346,7 @@ export default function BacktestPage() {
     if (!payload.strategy_name) issues.push("Strategy is required.");
     if (isPortfolioV2(payload.strategy_name) && !payload.symbols.includes("BTCUSDT")) issues.push("V2 requires BTCUSDT in the symbol universe.");
     if (payload.strategy_name === V21_NAME && !/^[0-9a-f]{64}$/.test(payload.v2_model_sha256 ?? "")) issues.push("V2.1 requires the trained model SHA-256.");
+    if (payload.strategy_name === V21_NAME && payload.v21_trend_long_mode === "channel_break_24h" && (payload.v2_sleeve !== "trend_long" || payload.v21_entry_timeframe !== "1h" || payload.v21_trend_management !== "fixed" || payload.v2_btc_alignment !== true)) issues.push("Trend Long channel continuation requires isolated Trend Long, 1h entries, fixed trend management and BTC alignment.");
     if (payload.strategy_name === V21_NAME && payload.v21_trend_management === "tp1_half_risk" && payload.v21_entry_timeframe !== "1h") issues.push("Trend TP1 half-risk management requires the hourly entry trigger.");
     if (payload.strategy_name === V21_NAME && (payload.v21_range_mode === "sweep_reclaim" || payload.v21_range_mode === "sweep_retest_short" || payload.v21_range_mode === "sweep_or_edge_short") && payload.v21_entry_timeframe !== "1h") issues.push("Sweep/reclaim and retest require the hourly entry trigger.");
     if (payload.strategy_name === V21_NAME && (payload.v21_range_mode === "sweep_retest_short" || payload.v21_range_mode === "sweep_or_edge_short") && (payload.v2_sleeve !== "range_short" || payload.v21_trend_management !== "fixed")) issues.push("Range Short reconstruction requires the isolated Range Short sleeve and fixed trend management.");
@@ -507,6 +508,14 @@ export default function BacktestPage() {
                           <option value="sweep_reclaim">Sweep / reclaim — experimental</option>
                           <option value="sweep_retest_short">Sweep / short retest — sparse research variant</option>
                           <option value="sweep_or_edge_short">Sweep + upper-edge short — isolated experiment</option>
+                        </select>
+                      </Field>
+                    ) : null}
+                    {config.strategy_name === V21_NAME ? (
+                      <Field label="Trend Long entry" hint="Channel continuation replaces (not adds to) the EMA reclaim entry. Requires isolated Trend Long, 1h entries, fixed exits and BTC alignment.">
+                        <select className={inputClass()} value={config.v21_trend_long_mode ?? "ema_reclaim"} onChange={(event) => update("v21_trend_long_mode", event.target.value as "ema_reclaim" | "channel_break_24h")}>
+                          <option value="ema_reclaim">EMA reclaim — reference</option>
+                          <option value="channel_break_24h">24h channel continuation — isolated research</option>
                         </select>
                       </Field>
                     ) : null}
