@@ -15,6 +15,9 @@ from datasets.local_dataset import (
 
 TIMEFRAME_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "4h": 240, "1d": 1440}
 PRODUCTION_FEATURE_WARMUP_ROWS = 72
+# V2.1's core.volatility_context consumes 168 hourly log returns.
+# 169 completed native 1h closes, including the preceding disjoint six days.
+V21_HOURLY_WARMUP_ROWS = 169
 
 @dataclass(frozen=True)
 class LocalFeedPreflight:
@@ -49,6 +52,12 @@ class LocalHistoricalDatasetFeed:
         self._cycle_timestamps: list[datetime] = []
         self._cursor_indices: dict[str, dict[str, int]] = {}
         self._effective_end_time: datetime | str | None = self.end_time
+
+    def warmup_rows(self, timeframe: str) -> int:
+        """Only V2.1 native hourly history gets the larger prehistory budget."""
+        if self.config.get("strategy_name") == "tradetower_portfolio_v21" and timeframe == "1h":
+            return V21_HOURLY_WARMUP_ROWS
+        return PRODUCTION_FEATURE_WARMUP_ROWS
 
     def preflight(self) -> LocalFeedPreflight:
         validation = validate_local_dataset_request(
@@ -112,8 +121,11 @@ class LocalHistoricalDatasetFeed:
                     requested_start = requested_start if isinstance(requested_start, datetime) else datetime.fromisoformat(str(requested_start).replace("Z", "+00:00"))
                     if requested_start.tzinfo is None:
                         requested_start = requested_start.replace(tzinfo=timezone.utc)
+                    # The hourly estimator needs complete bars even for a non-hour-aligned start.
+                    if self.config.get("strategy_name") == "tradetower_portfolio_v21" and timeframe == "1h":
+                        requested_start = requested_start.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
                     requested_start = requested_start - timedelta(
-                        minutes=TIMEFRAME_MINUTES.get(timeframe, 5) * PRODUCTION_FEATURE_WARMUP_ROWS
+                        minutes=TIMEFRAME_MINUTES.get(timeframe, 5) * self.warmup_rows(timeframe)
                     )
                 self._candles[symbol][timeframe] = load_candles(
                     dataset_id=self.dataset_id,
@@ -171,7 +183,7 @@ class LocalHistoricalDatasetFeed:
             for timeframe in self.timeframes:
                 delta = timedelta(minutes=TIMEFRAME_MINUTES.get(timeframe, 5))
                 rows = [row for row in self._candles[symbol][timeframe] if row.timestamp + delta <= first_cycle]
-                history.extend(rows[-PRODUCTION_FEATURE_WARMUP_ROWS:])
+                history.extend(rows[-self.warmup_rows(timeframe):])
         return sorted(history, key=lambda row: (row.timestamp, row.symbol, row.timeframe))
 
     def iter_cycles(self) -> Iterator[list[Any]]:
